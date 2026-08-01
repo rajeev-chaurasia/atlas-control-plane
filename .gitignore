@@ -1,0 +1,8 @@
+/bin/
+/var/
+*.test
+*.out
+__pycache__/
+/deploy/terraform/.terraform/
+/deploy/terraform/*.tfstate*
+/deploy/terraform/.terraform.lock.hcl.bak
