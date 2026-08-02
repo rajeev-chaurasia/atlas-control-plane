@@ -7,11 +7,11 @@ import (
 )
 
 var all = []State{Queued, Admitted, Running, Succeeded, Failed, Cancelled}
-var events = []Event{Admit, Start, Succeed, AttemptFailed, Cancel}
+var events = []Event{Admit, Start, Succeed, AttemptFailed, Cancel, Reject}
 
 func TestTransitionTable(t *testing.T) {
 	legal := map[State]map[Event]State{
-		Queued:   {Admit: Admitted, Cancel: Cancelled},
+		Queued:   {Admit: Admitted, Cancel: Cancelled, Reject: Failed},
 		Admitted: {Start: Running, Succeed: Succeeded, AttemptFailed: Queued, Cancel: Cancelled},
 		Running:  {Succeed: Succeeded, AttemptFailed: Queued, Cancel: Cancelled},
 	}

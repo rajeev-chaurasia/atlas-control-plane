@@ -40,6 +40,9 @@ const (
 	// the transition.
 	AttemptFailed Event = "attempt_failed"
 	Cancel        Event = "cancel"
+	// Reject ends a queued job that can never be admitted, such as one asking
+	// for more GPUs than its tenant's entire quota.
+	Reject Event = "reject"
 )
 
 type Decision struct {
@@ -77,6 +80,10 @@ func (p Policy) Next(from State, ev Event, attempt, maxAttempts int, jitter floa
 	switch ev {
 	case Cancel:
 		return Decision{To: Cancelled, NextAttempt: attempt}, nil
+	case Reject:
+		if from == Queued {
+			return Decision{To: Failed, NextAttempt: attempt}, nil
+		}
 	case Admit:
 		if from == Queued {
 			return Decision{To: Admitted, NextAttempt: attempt}, nil
