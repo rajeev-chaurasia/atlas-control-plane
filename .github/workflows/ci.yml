@@ -46,9 +46,17 @@ jobs:
       # Without this, a missing database skips every test that matters and the
       # job passes.
       ATLAS_REQUIRE_DB: "1"
+      # The reconciler tests run against a real kube-apiserver, because the
+      # fence is enforced by its admission policies and a fake client would
+      # accept every write.
+      ATLAS_REQUIRE_KUBE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - name: kube-apiserver and etcd for the reconciler tests
+        run: |
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
+          echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.37.0 -p path)" >> "$GITHUB_ENV"
       - run: go test -race -count=1 ./...
