@@ -1,0 +1,5 @@
+bin/
+var/
+.git/
+evidence/
+deploy/terraform/.terraform/
