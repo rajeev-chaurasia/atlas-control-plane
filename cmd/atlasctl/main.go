@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"flag"
@@ -20,7 +21,8 @@ import (
 
 const usage = `usage:
   atlasctl tenants -f FILE [-db URL]   create or update tenants from a YAML list
-  atlasctl fence-policy [-ns NS]       print the fence admission policies`
+  atlasctl fence-policy [-ns NS]       print the fence admission policies
+  atlasctl gen-tenants -n N [-gpus G]  print N tenants with fresh random tokens`
 
 // TenantFile is one entry of the tenants file. The token is hashed before it
 // is stored; the file itself is the only place it exists in the clear.
@@ -54,6 +56,13 @@ func main() {
 		out, err := fence.YAML(*ns)
 		check(err)
 		os.Stdout.Write(out)
+	case "gen-tenants":
+		fs := flag.NewFlagSet("gen-tenants", flag.ExitOnError)
+		n := fs.Int("n", 96, "tenants")
+		gpus := fs.Int("gpus", 8, "GPU quota of the largest tier")
+		queued := fs.Int("max-queued", 400, "queued jobs per tenant")
+		fs.Parse(os.Args[2:])
+		check(genTenants(*n, *gpus, *queued))
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -90,6 +99,31 @@ func tenants(file, db string) error {
 	}
 	fmt.Printf("%d tenants applied\n", len(ts))
 	return nil
+}
+
+// genTenants writes a tiered tenant set: one in four tenants is large, one
+// in four medium, the rest small, so that weights and quotas differ enough
+// for fairness to be visible in the results.
+func genTenants(n, gpus, queued int) error {
+	tiers := []struct{ weight, concurrent, gpuDiv int }{{4, 64, 1}, {2, 32, 2}, {1, 16, 4}, {1, 16, 4}}
+	var ts []TenantFile
+	for i := 0; i < n; i++ {
+		tier := tiers[i%len(tiers)]
+		tok := make([]byte, 24)
+		if _, err := rand.Read(tok); err != nil {
+			return err
+		}
+		ts = append(ts, TenantFile{
+			ID: fmt.Sprintf("t%03d", i), Weight: tier.weight, MaxConcurrent: tier.concurrent,
+			GPUQuota: max(gpus/tier.gpuDiv, 1), MaxQueued: queued, Token: hex.EncodeToString(tok),
+		})
+	}
+	out, err := yaml.Marshal(ts)
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(out)
+	return err
 }
 
 func check(err error) {
