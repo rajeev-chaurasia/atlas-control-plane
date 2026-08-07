@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlas-api
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+    app.kubernetes.io/name: atlas-api
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels: {app.kubernetes.io/name: atlas-api}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlas-api
+        app.kubernetes.io/version: {{ .Values.image.tag | quote }}
+        atlas.dev/track: stable
+    spec:
+      serviceAccountName: atlas-api
+      containers:
+        - name: api
+          image: {{ include "atlas.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/usr/local/bin/atlas-api]
+          args:
+            - -max-inflight={{ .Values.api.maxInflight }}
+            - -max-queued={{ .Values.api.maxQueued }}
+            - -backpressure={{ .Values.api.backpressure }}
+          env: {{- include "atlas.dbenv" . | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: ops, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /readyz, port: ops}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: ops}
+            periodSeconds: 10
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlas-api
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+    app.kubernetes.io/name: atlas-api
+spec:
+  selector: {app.kubernetes.io/name: atlas-api}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+    - {name: ops, port: 9090, targetPort: ops}

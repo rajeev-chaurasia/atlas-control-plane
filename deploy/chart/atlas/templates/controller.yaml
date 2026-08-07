@@ -1,0 +1,84 @@
+{{- define "atlas.controller" -}}
+{{- $root := .root -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  labels: {{- include "atlas.labels" $root | nindent 4 }}
+    app.kubernetes.io/name: atlas-controller
+    atlas.dev/track: {{ .track }}
+spec:
+  replicas: {{ .replicas }}
+  selector:
+    matchLabels: {app.kubernetes.io/name: atlas-controller, atlas.dev/track: {{ .track }}}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlas-controller
+        app.kubernetes.io/version: {{ .tag | quote }}
+        atlas.dev/track: {{ .track }}
+    spec:
+      serviceAccountName: atlas-controller
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: controller
+          image: {{ $root.Values.image.repository }}:{{ .tag }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args:
+            - -lease-ttl={{ $root.Values.controller.leaseTTL }}
+            - -admit-every={{ $root.Values.controller.admitEvery }}
+            - -sync-every={{ $root.Values.controller.syncEvery }}
+            - -fence-settle={{ $root.Values.controller.fenceSettle }}
+            - -start-timeout={{ $root.Values.controller.startTimeout }}
+            - -max-slots={{ $root.Values.controller.maxSlots }}
+            - -fencing={{ $root.Values.controller.fencing }}
+            - -cluster-gpus={{ $root.Values.controller.clusterGPUs }}
+            - -kube-qps={{ $root.Values.controller.kubeQPS }}
+            - -shards={{ .shards }}
+            - -admission={{ .admission }}
+          env:
+            {{- include "atlas.dbenv" $root | nindent 12 }}
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+          ports:
+            - {name: ops, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /readyz, port: ops}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: ops}
+            periodSeconds: 10
+          resources: {{- toYaml $root.Values.controller.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+{{- end }}
+
+{{- $stableShards := .Values.controller.shards -}}
+{{- if .Values.canary.enabled -}}
+{{- $taken := splitList "," .Values.canary.shards -}}
+{{- $rest := list -}}
+{{- range $i := until 16 -}}
+{{- if not (has (toString $i) $taken) -}}{{- $rest = append $rest (toString $i) -}}{{- end -}}
+{{- end -}}
+{{- $stableShards = join "," $rest -}}
+{{- end -}}
+{{ include "atlas.controller" (dict "root" . "name" "atlas-controller" "track" "stable" "replicas" .Values.controller.replicas "tag" .Values.image.tag "shards" $stableShards "admission" true) }}
+{{- if .Values.canary.enabled }}
+---
+{{ include "atlas.controller" (dict "root" . "name" "atlas-controller-canary" "track" "canary" "replicas" 1 "tag" .Values.canary.tag "shards" .Values.canary.shards "admission" false) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlas-controller
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+    app.kubernetes.io/name: atlas-controller
+spec:
+  selector: {app.kubernetes.io/name: atlas-controller}
+  ports:
+    - {name: ops, port: 9090, targetPort: ops}

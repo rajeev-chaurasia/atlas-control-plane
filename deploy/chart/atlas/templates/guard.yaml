@@ -1,0 +1,3 @@
+{{- if ne .Release.Namespace "atlas-system" }}
+{{- fail "atlas must be installed into atlas-system: the fence policies name the controller's service account there" }}
+{{- end }}

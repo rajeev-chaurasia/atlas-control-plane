@@ -1,0 +1,16 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Values.postgres.cluster }}
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+spec:
+  instances: {{ .Values.postgres.instances }}
+  storage:
+    size: {{ .Values.postgres.storage }}
+  postgresql:
+    parameters:
+      max_connections: "300"
+  bootstrap:
+    initdb:
+      database: atlas
+      owner: atlas

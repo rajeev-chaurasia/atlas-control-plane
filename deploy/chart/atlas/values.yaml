@@ -1,0 +1,56 @@
+image:
+  repository: atlas
+  tag: dev
+  pullPolicy: IfNotPresent
+
+api:
+  replicas: 2
+  maxInflight: 128
+  maxQueued: 20000
+  backpressure: true
+  resources:
+    requests: {cpu: 250m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+controller:
+  replicas: 2
+  leaseTTL: 10s
+  admitEvery: 200ms
+  syncEvery: 1s
+  fenceSettle: 2s
+  startTimeout: 15m
+  maxSlots: 2000
+  fencing: true
+  # Shards the stable replicas compete for. During a canary the canary takes
+  # some shards and the stable replicas give them up; see canary below.
+  shards: all
+  # -1 reads GPU capacity from nodes.
+  clusterGPUs: -1
+  kubeQPS: 200
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+# A canary controller runs the candidate image on a few shards. The release
+# gate compares its SLOs with the stable replicas' before promotion.
+canary:
+  enabled: false
+  tag: ""
+  shards: "0,1"
+
+postgres:
+  instances: 1
+  storage: 2Gi
+  # Name of the CloudNativePG cluster; its app secret carries the URL.
+  cluster: atlas-pg
+
+tenants:
+  # Secret holding tenants.yaml. Tokens never live in this chart.
+  secret: atlas-tenants
+
+monitoring:
+  serviceMonitors: false
+  rules: false
+
+otel:
+  endpoint: ""

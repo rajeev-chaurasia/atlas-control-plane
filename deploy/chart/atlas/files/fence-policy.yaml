@@ -1,0 +1,428 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: atlas-fence
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: request.userInfo.username == 'system:serviceaccount:atlas-system:atlas-controller'
+    name: atlas-controller-only
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - batch
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - jobs
+    - apiGroups:
+      - apps
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - deployments
+    - apiGroups:
+      - ""
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - services
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  validations:
+  - expression: has(object.metadata.annotations) && 'atlas.dev/fence' in object.metadata.annotations
+      && int(object.metadata.annotations['atlas.dev/fence']) >= int(params.data.fence)
+    messageExpression: '''stale fence: shard '' + object.metadata.labels[''atlas.dev/shard'']
+      + '' is at '' + params.data.fence'
+    reason: Forbidden
+status: {}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: atlas-ownership
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: request.userInfo.username == 'system:serviceaccount:atlas-system:atlas-controller'
+    name: atlas-controller-only
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - batch
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - jobs
+    - apiGroups:
+      - apps
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - deployments
+    - apiGroups:
+      - ""
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - services
+  validations:
+  - expression: has(object.metadata.labels) && 'atlas.dev/shard' in object.metadata.labels
+      && 'atlas.dev/tenant' in object.metadata.labels
+    message: atlas objects must carry shard and tenant labels
+  - expression: object.metadata.namespace == 'tenant-' + object.metadata.labels['atlas.dev/tenant']
+    message: atlas objects must live in their tenant's namespace
+status: {}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: atlas-fence-monotonic
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ""
+      apiVersions:
+      - v1
+      operations:
+      - UPDATE
+      - DELETE
+      resourceNames:
+      - atlas-fence-0
+      - atlas-fence-1
+      - atlas-fence-2
+      - atlas-fence-3
+      - atlas-fence-4
+      - atlas-fence-5
+      - atlas-fence-6
+      - atlas-fence-7
+      - atlas-fence-8
+      - atlas-fence-9
+      - atlas-fence-10
+      - atlas-fence-11
+      - atlas-fence-12
+      - atlas-fence-13
+      - atlas-fence-14
+      - atlas-fence-15
+      resources:
+      - configmaps
+  validations:
+  - expression: request.operation == 'UPDATE' && int(object.data.fence) >= int(oldObject.data.fence)
+    message: a shard fence may only rise and may not be deleted
+status: {}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-ownership
+spec:
+  policyName: atlas-ownership
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-monotonic
+spec:
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: atlas-system
+  policyName: atlas-fence-monotonic
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-0
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "0"
+  paramRef:
+    name: atlas-fence-0
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-1
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "1"
+  paramRef:
+    name: atlas-fence-1
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-2
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "2"
+  paramRef:
+    name: atlas-fence-2
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-3
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "3"
+  paramRef:
+    name: atlas-fence-3
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-4
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "4"
+  paramRef:
+    name: atlas-fence-4
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-5
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "5"
+  paramRef:
+    name: atlas-fence-5
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-6
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "6"
+  paramRef:
+    name: atlas-fence-6
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-7
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "7"
+  paramRef:
+    name: atlas-fence-7
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-8
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "8"
+  paramRef:
+    name: atlas-fence-8
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-9
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "9"
+  paramRef:
+    name: atlas-fence-9
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-10
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "10"
+  paramRef:
+    name: atlas-fence-10
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-11
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "11"
+  paramRef:
+    name: atlas-fence-11
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-12
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "12"
+  paramRef:
+    name: atlas-fence-12
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-13
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "13"
+  paramRef:
+    name: atlas-fence-13
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-14
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "14"
+  paramRef:
+    name: atlas-fence-14
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: atlas-fence-15
+spec:
+  matchResources:
+    objectSelector:
+      matchLabels:
+        atlas.dev/shard: "15"
+  paramRef:
+    name: atlas-fence-15
+    namespace: atlas-system
+    parameterNotFoundAction: Deny
+  policyName: atlas-fence
+  validationActions:
+  - Deny

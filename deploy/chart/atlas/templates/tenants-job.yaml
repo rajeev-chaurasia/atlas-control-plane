@@ -1,0 +1,29 @@
+# Applies tenants.yaml from a Secret after every install or upgrade, so the
+# tenant set is declared alongside the release rather than edited by hand.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: atlas-tenants
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: atlas-api
+      containers:
+        - name: tenants
+          image: {{ include "atlas.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/usr/local/bin/atlasctl, tenants, -f, /tenants/tenants.yaml]
+          env: {{- include "atlas.dbenv" . | nindent 12 }}
+          volumeMounts:
+            - {name: tenants, mountPath: /tenants, readOnly: true}
+      volumes:
+        - name: tenants
+          secret: {secretName: {{ .Values.tenants.secret }}}
