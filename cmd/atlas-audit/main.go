@@ -1,0 +1,60 @@
+// Command atlas-audit checks ownership across the cluster and the ledger and
+// prints a JSON report. It exits 1 when any violation is found, so a run can
+// gate on it.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/audit"
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/run"
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/store"
+)
+
+func main() {
+	db := flag.String("db", run.Env("ATLAS_DATABASE_URL", "postgres:///atlas?sslmode=disable"), "Postgres URL")
+	kubeconfig := flag.String("kubeconfig", os.Getenv("KUBECONFIG"), "kubeconfig; in-cluster when empty")
+	out := flag.String("out", "", "also write the report here")
+	flag.Parse()
+	ctx, cancel := run.Context()
+	defer cancel()
+
+	pool, err := store.Open(ctx, *db, 4)
+	check(err)
+	defer pool.Close()
+	var cfg *rest.Config
+	if *kubeconfig == "" {
+		cfg, err = rest.InClusterConfig()
+	} else {
+		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
+	}
+	check(err)
+	cfg.QPS, cfg.Burst = 50, 100
+	kube, err := kubernetes.NewForConfig(cfg)
+	check(err)
+
+	rep, err := audit.Run(ctx, pool, kube)
+	check(err)
+	b, _ := json.MarshalIndent(rep, "", "  ")
+	fmt.Println(string(b))
+	if *out != "" {
+		check(os.WriteFile(*out, append(b, '\n'), 0o644))
+	}
+	if rep.Total > 0 {
+		os.Exit(1)
+	}
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+}
