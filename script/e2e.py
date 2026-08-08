@@ -12,6 +12,7 @@ import time
 import urllib.request
 
 API = "http://127.0.0.1:18080"
+RUN = str(int(time.time()))
 IMAGE = sys.argv[1] if len(sys.argv) > 1 else "atlas-workload:cpu"
 
 
@@ -40,8 +41,9 @@ def main():
         ts = tenants()
         jobs = {}
         for t in ts:
-            body = {"kind": "training", "name": "train", "idempotency_key": "e2e-1", "gpus": 1, "image": IMAGE,
-                    "command": ["python", "train.py"], "cpu_millis": 200, "memory_mib": 512}
+            body = {"kind": "training", "name": "train", "idempotency_key": "e2e-" + RUN, "gpus": 1, "image": IMAGE,
+                    "command": ["python", "train.py"], "args": [], "cpu_millis": 1000, "memory_mib": 768,
+                    "pod_annotations": {"workload.atlas.dev/purpose": "e2e"}}
             code, j = call("POST", "/v1/jobs", t["token"], body)
             assert code in (200, 201), (code, j)
             again, j2 = call("POST", "/v1/jobs", t["token"], body)
@@ -49,7 +51,7 @@ def main():
             jobs[j["id"]] = t["token"]
         t0 = ts[0]
         code, inf = call("POST", "/v1/jobs", t0["token"], {
-            "kind": "inference", "name": "serve", "idempotency_key": "e2e-inf", "gpus": 0, "image": IMAGE,
+            "kind": "inference", "name": "serve", "idempotency_key": "e2e-inf-" + RUN, "gpus": 0, "image": IMAGE,
             "command": ["python", "serve.py"], "replicas": 1, "cpu_millis": 200, "memory_mib": 512})
         assert code in (200, 201), (code, inf)
         print(f"submitted {len(jobs)} training jobs and one inference service")
@@ -76,8 +78,34 @@ def main():
         code, c = call("DELETE", f"/v1/jobs/{inf['id']}", t0["token"])
         assert code == 200 and c["state"] == "CANCELLED", (code, c)
         print("inference cancelled")
+        audit()
     finally:
         pf.terminate()
+
+
+def audit():
+    """Runs the ownership audit against the cluster's Postgres and fails the
+    run on any violation."""
+    secret = subprocess.run(["kubectl", "-n", "atlas-system", "get", "secret", "atlas-pg-app", "-o",
+                             "jsonpath={.data.password}"], check=True, capture_output=True, text=True).stdout
+    import base64
+    pw = base64.b64decode(secret).decode()
+    pg = subprocess.Popen(["kubectl", "-n", "atlas-system", "port-forward", "svc/atlas-pg-rw", "15432:5432"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(3)
+    try:
+        db = f"postgres://atlas:{pw}@127.0.0.1:15432/atlas?sslmode=require"
+        out = subprocess.run(["go", "run", "./cmd/atlas-audit", "-db", db, "-kubeconfig",
+                              subprocess.run(["sh", "-c", "echo ${KUBECONFIG:-$HOME/.kube/config}"], capture_output=True, text=True).stdout.strip()],
+                             capture_output=True, text=True)
+        rep = json.loads(out.stdout)
+        print(f"audit: {rep['objects']} objects, {rep['jobs']} jobs, {rep['transitions']} transitions, "
+              f"{rep['total_violations']} violations")
+        if rep["total_violations"]:
+            print(json.dumps(rep["findings"][:20], indent=2))
+            sys.exit("ownership audit failed")
+    finally:
+        pg.terminate()
 
 
 if __name__ == "__main__":
