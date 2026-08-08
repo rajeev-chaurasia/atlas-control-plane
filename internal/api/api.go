@@ -1,4 +1,4 @@
-// Package api is the tenant-facing HTTP surface. Its job under saturation is
+// Package api is the tenant-facing surface, over HTTP and gRPC. Its job under saturation is
 // to say no quickly: a request that cannot be queued is refused with 429 and
 // a Retry-After before it costs the database anything, so the latency of the
 // requests that are accepted stays bounded.
@@ -8,11 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,98 +71,71 @@ func (s *Server) WatchDepth(ctx context.Context) {
 	}
 }
 
-func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("POST /v1/jobs", s.timed("submit", s.submit))
-	mux.Handle("GET /v1/jobs/{id}", s.timed("get", s.get))
-	mux.Handle("DELETE /v1/jobs/{id}", s.timed("cancel", s.cancel))
-	return mux
+// Outcome errors are transport neutral; http.go and grpc.go map them to
+// status codes.
+type ShedError struct {
+	Reason string
+	Retry  time.Duration
 }
 
-type statusWriter struct {
-	http.ResponseWriter
-	code int
-}
+func (e *ShedError) Error() string { return "shed: " + e.Reason }
 
-func (w *statusWriter) WriteHeader(code int) {
-	w.code = code
-	w.ResponseWriter.WriteHeader(code)
-}
+var (
+	ErrUnauthenticated = errors.New("missing or unknown bearer token")
+	ErrNotFound        = errors.New("no such job")
+	ErrUnavailable     = errors.New("temporarily unavailable")
+	ErrMoved           = errors.New("job moved while cancelling; retry")
+)
 
-func (s *Server) timed(route string, h http.HandlerFunc) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		sw := &statusWriter{ResponseWriter: w, code: 200}
-		h(sw, r)
-		telemetry.APIRequests.WithLabelValues(route, strconv.Itoa(sw.code)).Observe(time.Since(start).Seconds())
-	})
-}
-
-type errorBody struct {
-	Error string `json:"error"`
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
-}
-
-func shed(w http.ResponseWriter, reason string, retry time.Duration) {
+func shed(reason string, retry time.Duration) error {
 	telemetry.Shed.WithLabelValues(reason).Inc()
-	w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds()+0.999)))
-	writeJSON(w, http.StatusTooManyRequests, errorBody{reason})
+	return &ShedError{reason, retry}
 }
 
 // acquire takes an inflight slot without waiting. With backpressure off it
 // waits, which is exactly the behaviour the negative control measures.
-func (s *Server) acquire(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) acquire(ctx context.Context) error {
 	if !s.cfg.Backpressure {
 		select {
 		case s.slots <- struct{}{}:
-			return true
-		case <-r.Context().Done():
-			return false
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 	select {
 	case s.slots <- struct{}{}:
-		return true
+		return nil
 	default:
-		shed(w, "overloaded", time.Second)
-		return false
+		return shed("overloaded", time.Second)
 	}
 }
 
 func (s *Server) release() { <-s.slots }
 
-func (s *Server) tenant(w http.ResponseWriter, r *http.Request) (store.Tenant, bool) {
-	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || tok == "" {
-		writeJSON(w, http.StatusUnauthorized, errorBody{"missing bearer token"})
-		return store.Tenant{}, false
+func (s *Server) tenant(ctx context.Context, token string) (store.Tenant, error) {
+	if token == "" {
+		return store.Tenant{}, ErrUnauthenticated
 	}
-	sum := sha256.Sum256([]byte(tok))
+	sum := sha256.Sum256([]byte(token))
 	key := hex.EncodeToString(sum[:])
 	s.mu.Lock()
 	e, hit := s.tokens[key]
 	s.mu.Unlock()
 	if hit && time.Now().Before(e.until) {
-		return e.tenant, true
+		return e.tenant, nil
 	}
-	t, err := s.store.TenantByToken(r.Context(), key)
+	t, err := s.store.TenantByToken(ctx, key)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusUnauthorized, errorBody{"unknown token"})
-		return store.Tenant{}, false
+		return store.Tenant{}, ErrUnauthenticated
 	}
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, errorBody{"tenant lookup failed"})
-		return store.Tenant{}, false
+		return store.Tenant{}, ErrUnavailable
 	}
 	s.mu.Lock()
 	s.tokens[key] = tokenEntry{t, time.Now().Add(30 * time.Second)}
 	s.mu.Unlock()
-	return t, true
+	return t, nil
 }
 
 type JobView struct {
@@ -193,96 +162,87 @@ func view(j store.Job) JobView {
 	return v
 }
 
-func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
+// Submit records a job for the token's tenant. A replay of an accepted job
+// returns that job with Idempotent set. Spec errors wrap spec.ErrInvalid and
+// key reuse returns store.ErrConflict.
+func (s *Server) Submit(ctx context.Context, token string, sp spec.Spec) (JobView, error) {
 	if s.cfg.Backpressure && s.depth.Load() >= int64(s.cfg.MaxQueued) {
-		shed(w, "queue_full", 2*time.Second)
-		return
+		return JobView{}, shed("queue_full", 2*time.Second)
 	}
-	if !s.acquire(w, r) {
-		return
+	if err := s.acquire(ctx); err != nil {
+		return JobView{}, err
 	}
 	defer s.release()
-	t, ok := s.tenant(w, r)
-	if !ok {
-		return
-	}
-	var sp spec.Spec
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&sp); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorBody{"malformed spec: " + err.Error()})
-		return
+	t, err := s.tenant(ctx, token)
+	if err != nil {
+		return JobView{}, err
 	}
 	sp.Normalize()
 	if err := sp.Validate(); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
-		return
+		return JobView{}, err
 	}
-	j, created, err := s.store.Submit(r.Context(), t.ID, sp)
+	j, created, err := s.store.Submit(ctx, t.ID, sp)
 	switch {
 	case errors.Is(err, store.ErrQueueFull):
-		shed(w, "tenant_queue_full", 2*time.Second)
+		return JobView{}, shed("tenant_queue_full", 2*time.Second)
 	case errors.Is(err, store.ErrConflict):
-		writeJSON(w, http.StatusConflict, errorBody{err.Error()})
+		return JobView{}, err
 	case err != nil:
-		writeJSON(w, http.StatusServiceUnavailable, errorBody{"submit failed"})
-	case created:
-		writeJSON(w, http.StatusCreated, view(j))
-	default:
-		v := view(j)
-		v.Idempotent = true
-		writeJSON(w, http.StatusOK, v)
+		return JobView{}, ErrUnavailable
 	}
+	v := view(j)
+	v.Idempotent = !created
+	return v, nil
 }
 
-func (s *Server) owned(w http.ResponseWriter, r *http.Request) (store.Job, bool) {
-	if !s.acquire(w, r) {
-		return store.Job{}, false
+func (s *Server) owned(ctx context.Context, token, id string) (store.Job, error) {
+	if err := s.acquire(ctx); err != nil {
+		return store.Job{}, err
 	}
 	defer s.release()
-	t, ok := s.tenant(w, r)
-	if !ok {
-		return store.Job{}, false
+	t, err := s.tenant(ctx, token)
+	if err != nil {
+		return store.Job{}, err
 	}
-	j, err := s.store.Job(r.Context(), r.PathValue("id"))
+	j, err := s.store.Job(ctx, id)
 	// Another tenant's job is reported as missing, not forbidden, so ids
 	// cannot be probed across tenants.
 	if errors.Is(err, store.ErrNotFound) || (err == nil && j.TenantID != t.ID) {
-		writeJSON(w, http.StatusNotFound, errorBody{"no such job"})
-		return store.Job{}, false
+		return store.Job{}, ErrNotFound
 	}
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, errorBody{"lookup failed"})
-		return store.Job{}, false
+		return store.Job{}, ErrUnavailable
 	}
-	return j, true
+	return j, nil
 }
 
-func (s *Server) get(w http.ResponseWriter, r *http.Request) {
-	if j, ok := s.owned(w, r); ok {
-		writeJSON(w, http.StatusOK, view(j))
+func (s *Server) Get(ctx context.Context, token, id string) (JobView, error) {
+	j, err := s.owned(ctx, token, id)
+	if err != nil {
+		return JobView{}, err
 	}
+	return view(j), nil
 }
 
-func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
-	j, ok := s.owned(w, r)
-	if !ok {
-		return
+func (s *Server) Cancel(ctx context.Context, token, id string) (JobView, error) {
+	j, err := s.owned(ctx, token, id)
+	if err != nil {
+		return JobView{}, err
 	}
 	if j.State.Terminal() {
-		writeJSON(w, http.StatusOK, view(j))
-		return
+		return view(j), nil
 	}
-	_, err := s.store.Apply(r.Context(), lifecycle.DefaultPolicy, store.APIAuthority,
+	_, err = s.store.Apply(ctx, lifecycle.DefaultPolicy, store.APIAuthority,
 		store.Move{JobID: j.ID, From: j.State, Attempt: j.Attempt, Event: lifecycle.Cancel, Reason: "cancelled by tenant"}, j.MaxAttempts)
 	if errors.Is(err, store.ErrStale) {
-		writeJSON(w, http.StatusConflict, errorBody{"job moved while cancelling; retry"})
-		return
+		return JobView{}, ErrMoved
 	}
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, errorBody{"cancel failed"})
-		return
+		return JobView{}, ErrUnavailable
 	}
-	j, _ = s.store.Job(r.Context(), j.ID)
-	writeJSON(w, http.StatusOK, view(j))
+	j, err = s.store.Job(ctx, j.ID)
+	if err != nil {
+		return JobView{}, ErrUnavailable
+	}
+	return view(j), nil
 }
