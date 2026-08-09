@@ -361,3 +361,18 @@ func TestOwnershipPolicies(t *testing.T) {
 		t.Error("fence ConfigMap deleted")
 	}
 }
+
+// A shard won before its tenants were recorded must still create their
+// namespaces: on a fresh install the tenant records can arrive after the
+// controller has already taken every shard.
+func TestTenantAddedAfterTheShardWasWonStillGetsItsNamespace(t *testing.T) {
+	r := newRig(t)
+	rec := r.reconciler("a")
+	auth := r.take("a", time.Minute)
+	j := r.admitted("k1")
+	r.eventually("namespace created and workload written without a new lease", func() bool {
+		rec.Sync(r.ctx, r.shard, auth)
+		_, err := admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
+		return err == nil
+	})
+}

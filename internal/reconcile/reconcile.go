@@ -131,9 +131,10 @@ func (r *Reconciler) Work(shard int) func(context.Context, lease.Grant) {
 			case <-time.After(r.cfg.FenceSettle):
 			}
 		}
-		if err := r.ensureTenants(ctx, shard); err != nil {
-			slog.Warn("tenant namespaces", "shard", shard, "err", err)
-		}
+		// Tenants can be added at any time, including before the tenant
+		// records reach Postgres on a fresh install, so namespaces and quotas
+		// are re-applied on a timer as well as when the lease is won.
+		lastTenants := time.Time{}
 		wake := make(chan struct{}, 1)
 		r.mu.Lock()
 		r.wakes[shard] = wake
@@ -146,6 +147,13 @@ func (r *Reconciler) Work(shard int) func(context.Context, lease.Grant) {
 		t := time.NewTicker(r.cfg.Interval)
 		defer t.Stop()
 		for ctx.Err() == nil {
+			if time.Since(lastTenants) > tenantEvery {
+				if err := r.ensureTenants(ctx, shard); err != nil {
+					slog.Warn("tenant namespaces", "shard", shard, "err", err)
+				} else {
+					lastTenants = time.Now()
+				}
+			}
 			if err := r.Sync(ctx, shard, auth); err != nil && ctx.Err() == nil {
 				if errors.Is(err, errFenced) {
 					slog.Warn("shard writes rejected by fence; stopping", "shard", shard, "fence", g.Fence)
@@ -164,6 +172,8 @@ func (r *Reconciler) Work(shard int) func(context.Context, lease.Grant) {
 
 var errFenced = errors.New("fenced out")
 
+const tenantEvery = 30 * time.Second
+
 func (r *Reconciler) ensureTenants(ctx context.Context, shard int) error {
 	ts, err := r.store.Tenants(ctx)
 	if err != nil {
@@ -173,19 +183,23 @@ func (r *Reconciler) ensureTenants(ctx context.Context, shard int) error {
 		if spec.ShardOf(t.ID) != shard {
 			continue
 		}
-		ns, rq := tenantObjects(t)
-		if _, err := r.kube.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-			return err
-		}
-		_, err := r.kube.CoreV1().ResourceQuotas(t.Namespace).Create(ctx, rq, metav1.CreateOptions{})
-		if apierrors.IsAlreadyExists(err) {
-			_, err = r.kube.CoreV1().ResourceQuotas(t.Namespace).Update(ctx, rq, metav1.UpdateOptions{})
-		}
-		if err != nil {
+		if err := r.ensureTenant(ctx, t); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *Reconciler) ensureTenant(ctx context.Context, t store.Tenant) error {
+	ns, rq := tenantObjects(t)
+	if _, err := r.kube.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	_, err := r.kube.CoreV1().ResourceQuotas(t.Namespace).Create(ctx, rq, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		_, err = r.kube.CoreV1().ResourceQuotas(t.Namespace).Update(ctx, rq, metav1.UpdateOptions{})
+	}
+	return err
 }
 
 // observed is what the cluster says about one attempt's workload.
@@ -343,6 +357,10 @@ func (r *Reconciler) create(ctx context.Context, j store.Job, auth store.Authori
 		// A previous pass, or a previous holder, created it; the cache had
 		// not caught up. Adoption raises its fence if it is ours to raise.
 		return r.adopt(ctx, j, auth)
+	case apierrors.IsNotFound(err):
+		// The tenant's namespace does not exist yet. Create it now; the
+		// workload follows on the next pass.
+		return r.ensureTenant(ctx, store.Tenant{ID: j.TenantID, Namespace: j.Namespace, GPUQuota: r.quotaOf(ctx, j.TenantID)})
 	case apierrors.IsForbidden(err) || apierrors.IsInvalid(err):
 		if isFenceDenial(err) {
 			telemetry.FenceRejects.WithLabelValues("kubernetes").Inc()
@@ -352,6 +370,12 @@ func (r *Reconciler) create(ctx context.Context, j store.Job, auth store.Authori
 		return r.move(ctx, auth, j, lifecycle.AttemptFailed, "create refused: "+err.Error())
 	}
 	return err
+}
+
+func (r *Reconciler) quotaOf(ctx context.Context, tenant string) int {
+	var q int
+	r.store.Pool.QueryRow(ctx, `SELECT gpu_quota FROM tenants WHERE id = $1`, tenant).Scan(&q)
+	return q
 }
 
 func isFenceDenial(err error) bool {
