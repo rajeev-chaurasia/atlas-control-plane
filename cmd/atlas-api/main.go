@@ -1,15 +1,19 @@
-// Command atlas-api serves the tenant API.
+// Command atlas-api serves the tenant API over HTTP and gRPC.
 package main
 
 import (
 	"flag"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"google.golang.org/grpc"
 
+	atlasv1 "github.com/rajeev-chaurasia/atlas-control-plane/gen/atlas/v1"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/api"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/run"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/store"
@@ -17,7 +21,8 @@ import (
 )
 
 func main() {
-	listen := flag.String("listen", ":8080", "tenant API address")
+	listen := flag.String("listen", ":8080", "tenant HTTP API address")
+	grpcListen := flag.String("grpc", ":9000", "tenant gRPC API address")
 	ops := flag.String("ops", ":9090", "metrics and health address")
 	db := flag.String("db", run.Env("ATLAS_DATABASE_URL", "postgres:///atlas?sslmode=disable"), "Postgres URL")
 	conns := flag.Int("db-conns", 32, "Postgres connections")
@@ -50,7 +55,19 @@ func main() {
 			slog.Error("ops server", "err", err)
 		}
 	}()
-	slog.Info("atlas-api listening", "addr", *listen, "version", run.Version)
+	g := grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler()), grpc.ChainUnaryInterceptor(api.Interceptor))
+	atlasv1.RegisterJobsServer(g, srv.GRPC())
+	lis, err := net.Listen("tcp", *grpcListen)
+	if err != nil {
+		slog.Error("grpc listen", "err", err)
+		os.Exit(1)
+	}
+	go g.Serve(lis)
+	go func() {
+		<-ctx.Done()
+		g.GracefulStop()
+	}()
+	slog.Info("atlas-api listening", "http", *listen, "grpc", *grpcListen, "version", run.Version)
 	if err := run.Serve(ctx, *listen, otelhttp.NewHandler(srv.Handler(), "atlas-api")); err != nil && err != http.ErrServerClosed {
 		slog.Error("api server", "err", err)
 		os.Exit(1)

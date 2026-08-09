@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+package atlas.v1;
+
+option go_package = "github.com/rajeev-chaurasia/atlas-control-plane/gen/atlas/v1;atlasv1";
+
+import "google/protobuf/timestamp.proto";
+
+// Jobs is the tenant API over gRPC. It shares the HTTP API's handlers, its
+// inflight budget and its queue bounds, so the two transports cannot be
+// played against each other to get past backpressure. The tenant is named by
+// the bearer token in the "authorization" metadata.
+//
+// A refused submission returns RESOURCE_EXHAUSTED with a RetryInfo detail.
+service Jobs {
+  rpc Submit(SubmitRequest) returns (SubmitResponse);
+  rpc Get(GetRequest) returns (Job);
+  rpc Cancel(CancelRequest) returns (Job);
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_TRAINING = 1;
+  KIND_INFERENCE = 2;
+}
+
+enum Priority {
+  PRIORITY_UNSPECIFIED = 0;
+  PRIORITY_HIGH = 1;
+  PRIORITY_NORMAL = 2;
+  PRIORITY_LOW = 3;
+}
+
+message Spec {
+  Kind kind = 1;
+  string name = 2;
+  string idempotency_key = 3;
+  Priority priority = 4;
+  int32 gpus = 5;
+  string image = 6;
+  repeated string command = 7;
+  repeated string args = 8;
+  int32 replicas = 9;
+  int32 port = 10;
+  int32 max_attempts = 11;
+  int32 cpu_millis = 12;
+  int32 memory_mib = 13;
+  map<string, string> pod_annotations = 14;
+}
+
+message SubmitRequest {
+  Spec spec = 1;
+}
+
+message SubmitResponse {
+  Job job = 1;
+  // True when the idempotency key matched an existing job with the same
+  // spec, and that job is returned instead of a new one.
+  bool replayed = 2;
+}
+
+message GetRequest {
+  string id = 1;
+}
+
+message CancelRequest {
+  string id = 1;
+}
+
+message Job {
+  string id = 1;
+  string tenant = 2;
+  string state = 3;
+  string reason = 4;
+  int32 attempt = 5;
+  string object = 6;
+  string namespace = 7;
+  google.protobuf.Timestamp submitted_at = 8;
+  google.protobuf.Timestamp admitted_at = 9;
+  google.protobuf.Timestamp running_at = 10;
+  google.protobuf.Timestamp finished_at = 11;
+}
