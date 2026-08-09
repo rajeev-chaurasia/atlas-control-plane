@@ -40,6 +40,7 @@ canary:
 
 postgres:
   instances: 1
+  image: ghcr.io/cloudnative-pg/postgresql:17.6
   storage: 2Gi
   # Name of the CloudNativePG cluster; its app secret carries the URL.
   cluster: atlas-pg

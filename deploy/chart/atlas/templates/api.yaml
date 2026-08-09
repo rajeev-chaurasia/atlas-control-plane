@@ -28,6 +28,7 @@ spec:
           env: {{- include "atlas.dbenv" . | nindent 12 }}
           ports:
             - {name: http, containerPort: 8080}
+            - {name: grpc, containerPort: 9000}
             - {name: ops, containerPort: 9090}
           readinessProbe:
             httpGet: {path: /readyz, port: ops}
@@ -51,4 +52,5 @@ spec:
   selector: {app.kubernetes.io/name: atlas-api}
   ports:
     - {name: http, port: 80, targetPort: http}
+    - {name: grpc, port: 9000, targetPort: grpc, appProtocol: kubernetes.io/h2c}
     - {name: ops, port: 9090, targetPort: ops}

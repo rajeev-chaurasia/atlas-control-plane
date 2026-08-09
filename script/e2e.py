@@ -34,7 +34,7 @@ def call(method, path, token, body=None):
 
 
 def main():
-    pf = subprocess.Popen(["kubectl", "-n", "atlas-system", "port-forward", "svc/atlas-api", "18080:80"],
+    pf = subprocess.Popen(["kubectl", "-n", "atlas-system", "port-forward", "svc/atlas-api", "18080:80", "19000:9000"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(3)
     try:
@@ -75,6 +75,7 @@ def main():
             time.sleep(10)
         else:
             sys.exit("jobs did not finish")
+        subprocess.run(["go", "run", "./script/grpc_smoke", "127.0.0.1:19000", ts[1]["token"], IMAGE, "grpc-" + RUN], check=True)
         code, c = call("DELETE", f"/v1/jobs/{inf['id']}", t0["token"])
         assert code == 200 and c["state"] == "CANCELLED", (code, c)
         print("inference cancelled")

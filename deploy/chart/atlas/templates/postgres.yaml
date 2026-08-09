@@ -5,6 +5,9 @@ metadata:
   labels: {{- include "atlas.labels" . | nindent 4 }}
 spec:
   instances: {{ .Values.postgres.instances }}
+  # Pinned to the newest major the CI matrix tests; CI also tests the oldest
+  # supported one.
+  imageName: {{ .Values.postgres.image }}
   storage:
     size: {{ .Values.postgres.storage }}
   postgresql:

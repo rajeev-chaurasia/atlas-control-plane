@@ -25,6 +25,16 @@ jobs:
       - run: ruby script/check_prose.rb
       - name: Admission and lifecycle stay free of cluster and database imports
         run: go run ./script/check_layers
+      - name: Generated gRPC code matches the schema
+        run: |
+          curl -sSLo /tmp/protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v33.0/protoc-33.0-linux-x86_64.zip
+          sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
+          ./script/gen_proto.sh
+          git diff --exit-code gen/
+      - name: Helm chart renders and lints
+        run: |
+          helm lint deploy/chart/atlas --namespace atlas-system
+          helm template atlas deploy/chart/atlas -n atlas-system --set canary.enabled=true --set canary.tag=next > /dev/null
 
   test:
     runs-on: ubuntu-latest
