@@ -4,7 +4,10 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+# Set only for the deliberately broken images release qualification uses,
+# for example TAGS=fault_slow.
+ARG TAGS=""
+RUN CGO_ENABLED=0 go build -trimpath -tags "${TAGS}" \
       -ldflags "-s -w -X github.com/rajeev-chaurasia/atlas-control-plane/internal/run.Version=${VERSION}" \
       -o /out/ ./cmd/...
 

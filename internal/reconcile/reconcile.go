@@ -27,6 +27,7 @@ import (
 	batchlisters "k8s.io/client-go/listers/batch/v1"
 	"k8s.io/client-go/tools/cache"
 
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/fault"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/fence"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/lease"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/lifecycle"
@@ -272,6 +273,7 @@ func (r *Reconciler) Sync(ctx context.Context, shard int, auth store.Authority) 
 		liveNames[j.Namespace+"/"+ObjectName(j)] = true
 		o := r.observe(j)
 		var err error
+		acted := true
 		switch {
 		case !o.exists && j.State == lifecycle.Admitted:
 			err = r.create(ctx, j, auth, wantFence)
@@ -287,20 +289,29 @@ func (r *Reconciler) Sync(ctx context.Context, shard int, auth store.Authority) 
 			err = r.move(ctx, auth, j, lifecycle.AttemptFailed, "did not start within the start timeout")
 		case o.fence < wantFence:
 			err = r.adopt(ctx, j, auth)
+		default:
+			acted = false
 		}
 		// A refusal is only reported as errFenced after the lease row itself
 		// showed a newer fence, so one is proof enough to stop.
 		if errors.Is(err, errFenced) {
 			return errFenced
 		}
-		if err != nil && !errors.Is(err, store.ErrStale) {
+		switch {
+		case err != nil && !errors.Is(err, store.ErrStale):
+			telemetry.ReconcileOps.WithLabelValues("error").Inc()
 			slog.Warn("reconcile", "job", j.ID, "err", err)
+		case acted:
+			telemetry.ReconcileOps.WithLabelValues("ok").Inc()
 		}
 	}
 	return r.collect(ctx, shard, liveNames)
 }
 
 func (r *Reconciler) move(ctx context.Context, auth store.Authority, j store.Job, ev lifecycle.Event, reason string) error {
+	if err := fault.BeforeWrite(ctx); err != nil {
+		return err
+	}
 	d, err := r.store.Apply(ctx, r.cfg.Policy, auth, store.Move{
 		JobID: j.ID, From: j.State, Attempt: j.Attempt, Event: ev, Reason: reason, Jitter: rand.Float64(),
 	}, j.MaxAttempts)
@@ -326,6 +337,9 @@ func (r *Reconciler) fenceMoved(ctx context.Context, auth store.Authority) bool 
 }
 
 func (r *Reconciler) create(ctx context.Context, j store.Job, auth store.Authority, f int64) error {
+	if err := fault.BeforeWrite(ctx); err != nil {
+		return err
+	}
 	name := ObjectName(j)
 	if err := r.store.ClaimObject(ctx, auth, j.ID, j.Attempt, name); err != nil {
 		if errors.Is(err, store.ErrStale) && r.fenceMoved(ctx, auth) {

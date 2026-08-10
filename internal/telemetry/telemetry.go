@@ -46,6 +46,12 @@ var (
 	Transitions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "atlas_transitions_total", Help: "Lifecycle moves applied, by target state.",
 	}, []string{"to"})
+	ReconcileOps = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "atlas_reconcile_ops_total", Help: "Reconciler writes to Kubernetes or Postgres, by result. The release gate's error ratio.",
+	}, []string{"result"})
+	GateDecisions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "atlas_gate_decisions_total", Help: "Release gate verdicts, by decision.",
+	}, []string{"decision"})
 	FenceRejects = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "atlas_fence_rejections_total", Help: "Writes refused because the writer's fence was stale, by where they were refused.",
 	}, []string{"at"})
@@ -64,7 +70,7 @@ var (
 )
 
 func init() {
-	prometheus.MustRegister(APIRequests, Shed, AdmissionRound, AdmissionWait, Admitted, Reconcile,
+	prometheus.MustRegister(ReconcileOps, GateDecisions, APIRequests, Shed, AdmissionRound, AdmissionWait, Admitted, Reconcile,
 		Transitions, FenceRejects, LeaseHeld, JobsByState, QueueDepth, BuildInfo)
 }
 

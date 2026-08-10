@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/admitter"
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/fault"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/leader"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/lease"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/lifecycle"
@@ -134,8 +135,16 @@ func main() {
 		}(sh)
 	}
 
-	slog.Info("atlas-controller running", "holder", *holder, "shards", len(shards), "admission", *admit, "fencing", *fencing, "version", run.Version)
-	if err := run.Serve(ctx, *ops, run.Ops("controller", pool.Ping)); err != nil && err != http.ErrServerClosed {
+	fault.Start(ctx)
+	ready := func(ctx context.Context) error {
+		if !fault.Ready() {
+			return fmt.Errorf("not ready")
+		}
+		return pool.Ping(ctx)
+	}
+	slog.Info("atlas-controller running", "holder", *holder, "shards", len(shards), "admission", *admit,
+		"fencing", *fencing, "version", run.Version, "fault", fault.Name)
+	if err := run.Serve(ctx, *ops, run.Ops("controller", ready)); err != nil && err != http.ErrServerClosed {
 		slog.Error("ops server", "err", err)
 	}
 	cancel()
