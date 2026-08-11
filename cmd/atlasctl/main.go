@@ -10,11 +10,17 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
+	"time"
+
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/tools/clientcmd"
 
 	"sigs.k8s.io/yaml"
 
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/fence"
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/release"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/run"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/store"
 )
@@ -22,7 +28,8 @@ import (
 const usage = `usage:
   atlasctl tenants -f FILE [-db URL]   create or update tenants from a YAML list
   atlasctl fence-policy [-ns NS]       print the fence admission policies
-  atlasctl gen-tenants -n N [-gpus G]  print N tenants with fresh random tokens`
+  atlasctl gen-tenants -n N [-gpus G]  print N tenants with fresh random tokens
+  atlasctl release -tag TAG [-id ID]   start a canary of TAG through Argo CD`
 
 // TenantFile is one entry of the tenants file. The token is hashed before it
 // is stored; the file itself is the only place it exists in the clear.
@@ -63,6 +70,25 @@ func main() {
 		queued := fs.Int("max-queued", 400, "queued jobs per tenant")
 		fs.Parse(os.Args[2:])
 		check(genTenants(*n, *gpus, *queued))
+	case "release":
+		fs := flag.NewFlagSet("release", flag.ExitOnError)
+		tag := fs.String("tag", "", "image tag to canary")
+		id := fs.String("id", "", "release id recorded on the Application; defaults to the tag and time")
+		kubeconfig := fs.String("kubeconfig", os.Getenv("KUBECONFIG"), "kubeconfig")
+		fs.Parse(os.Args[2:])
+		if *tag == "" {
+			check(fmt.Errorf("-tag is required"))
+		}
+		if *id == "" {
+			*id = fmt.Sprintf("%s-%d", *tag, time.Now().Unix())
+		}
+		if *kubeconfig == "" {
+			*kubeconfig = filepath.Join(os.Getenv("HOME"), ".kube", "config")
+		}
+		cfg, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
+		check(err)
+		check(release.New(dynamic.NewForConfigOrDie(cfg), "argocd", "atlas").Start(context.Background(), *tag, *id))
+		fmt.Println("canary started:", *id)
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
