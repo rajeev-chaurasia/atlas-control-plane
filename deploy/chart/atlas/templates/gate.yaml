@@ -1,0 +1,84 @@
+{{- if .Values.gate.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: atlas-gate
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: atlas-gate
+  namespace: {{ .Values.gate.appNamespace }}
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [{{ .Values.gate.app }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: atlas-gate
+  namespace: {{ .Values.gate.appNamespace }}
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: atlas-gate
+subjects:
+  - kind: ServiceAccount
+    name: atlas-gate
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlas-gate
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+    app.kubernetes.io/name: atlas-gate
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: atlas-gate}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: atlas-gate
+        atlas.dev/track: stable
+    spec:
+      serviceAccountName: atlas-gate
+      containers:
+        - name: gate
+          # The gate runs the stable image: a canary must not judge itself.
+          image: {{ include "atlas.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/usr/local/bin/atlas-gate]
+          args:
+            - -prometheus={{ .Values.gate.prometheus }}
+            - -app-namespace={{ .Values.gate.appNamespace }}
+            - -app={{ .Values.gate.app }}
+            - -soak={{ .Values.gate.soak }}
+            - -deadline={{ .Values.gate.deadline }}
+          ports:
+            - {name: ops, containerPort: 9090}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlas-gate
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+    app.kubernetes.io/name: atlas-gate
+spec:
+  selector: {app.kubernetes.io/name: atlas-gate}
+  ports:
+    - {name: ops, port: 9090, targetPort: ops}
+{{- end }}

@@ -1,0 +1,16 @@
+image:
+  pullPolicy: IfNotPresent
+api:
+  replicas: 3
+controller:
+  replicas: 3
+postgres:
+  instances: 2
+  storage: 20Gi
+monitoring:
+  serviceMonitors: true
+  rules: true
+gate:
+  enabled: true
+otel:
+  endpoint: http://otel-collector.monitoring:4318

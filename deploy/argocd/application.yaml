@@ -1,0 +1,27 @@
+# Argo CD deploys Atlas from this repository. Releases never edit the chart:
+# atlasctl release and the gate change the Helm parameters below, so the
+# Application is the record of what is deployed and what was decided.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: atlas
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/rajeev-chaurasia/atlas-control-plane.git
+    targetRevision: main
+    path: deploy/chart/atlas
+    helm:
+      valueFiles: [values.yaml, values-gke.yaml]
+      parameters:
+        - {name: image.tag, value: REPLACED_BY_SCRIPT}
+        - {name: image.repository, value: REPLACED_BY_SCRIPT}
+        - {name: canary.enabled, value: "false"}
+        - {name: canary.tag, value: ""}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: atlas-system
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]

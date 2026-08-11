@@ -1,0 +1,81 @@
+{{- if .Values.monitoring.serviceMonitors }}
+{{- range $svc := list "atlas-api" "atlas-controller" "atlas-gate" }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $svc }}
+  labels: {{- include "atlas.labels" $ | nindent 4 }}
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $svc }}}
+  endpoints:
+    - port: ops
+      interval: 10s
+      relabelings:
+        # The release gate compares the canary with the stable track, so
+        # every series carries which track its pod belongs to.
+        - sourceLabels: [__meta_kubernetes_pod_label_atlas_dev_track]
+          targetLabel: track
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_version]
+          targetLabel: version
+{{- end }}
+{{- end }}
+{{- if .Values.monitoring.rules }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: atlas-slos
+  labels: {{- include "atlas.labels" . | nindent 4 }}
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: atlas-sli
+      interval: 15s
+      rules:
+        # Shedding with 429 or RESOURCE_EXHAUSTED is the API working as
+        # designed under saturation, so it is not counted as unavailability.
+        - record: atlas:api_errors:ratio_rate5m
+          expr: |
+            sum(rate(atlas_api_request_seconds_count{code=~"5..|grpc_Unavailable|grpc_Internal|grpc_Unknown"}[5m]))
+            / clamp_min(sum(rate(atlas_api_request_seconds_count[5m])), 1e-9)
+        - record: atlas:api_errors:ratio_rate1h
+          expr: |
+            sum(rate(atlas_api_request_seconds_count{code=~"5..|grpc_Unavailable|grpc_Internal|grpc_Unknown"}[1h]))
+            / clamp_min(sum(rate(atlas_api_request_seconds_count[1h])), 1e-9)
+        - record: atlas:api_submit_seconds:p99_5m
+          expr: histogram_quantile(0.99, sum by (le) (rate(atlas_api_request_seconds_bucket{route=~"submit|grpc_submit", code=~"2..|grpc_OK"}[5m])))
+        - record: atlas:reconcile_seconds:p99_5m
+          expr: histogram_quantile(0.99, sum by (le, track) (rate(atlas_reconcile_seconds_bucket[5m])))
+        - record: atlas:reconcile_errors:ratio_rate5m
+          expr: |
+            sum by (track) (rate(atlas_reconcile_ops_total{result="error"}[5m]))
+            / clamp_min(sum by (track) (rate(atlas_reconcile_ops_total[5m])), 1e-9)
+        - record: atlas:admission_wait_seconds:p99_5m
+          expr: histogram_quantile(0.99, sum by (le) (rate(atlas_admission_wait_seconds_bucket[5m])))
+    - name: atlas-slo-alerts
+      rules:
+        # 99.9% availability for the API, as a multiwindow burn rate: page
+        # when the last hour burns the monthly budget 14 times too fast and
+        # the last five minutes agree, so a burst that already ended does
+        # not page.
+        - alert: AtlasAPIErrorBudgetBurn
+          expr: atlas:api_errors:ratio_rate1h > 14 * 0.001 and atlas:api_errors:ratio_rate5m > 14 * 0.001
+          labels: {severity: page}
+          annotations:
+            summary: Atlas API is burning its availability budget fast
+        - alert: AtlasSubmitLatencyHigh
+          expr: atlas:api_submit_seconds:p99_5m > 0.25
+          for: 5m
+          labels: {severity: ticket}
+          annotations:
+            summary: Accepted submissions are slower than the 250 ms p99 objective
+        - alert: AtlasShardUnowned
+          expr: (16 - sum(atlas_lease_held{lease=~"shard-.*"})) > 0
+          for: 2m
+          labels: {severity: page}
+          annotations:
+            summary: Some tenant shards have no controller holding their lease
+{{- end }}
