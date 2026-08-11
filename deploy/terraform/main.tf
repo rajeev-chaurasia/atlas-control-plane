@@ -1,0 +1,191 @@
+# One zonal GKE cluster for the evidence runs. Every node pool is spot and
+# everything carries the atlas label, which script/gcp_leftovers.sh uses to
+# prove nothing was left behind after terraform destroy.
+
+terraform {
+  required_version = ">= 1.9"
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 7.0"
+    }
+  }
+}
+
+variable "project" { type = string }
+
+variable "region" {
+  type    = string
+  default = "us-central1"
+}
+
+variable "zone" {
+  type    = string
+  default = "us-central1-a"
+}
+
+variable "system_nodes" {
+  type    = number
+  default = 3
+}
+
+# Extra nodes for the run that compares KWOK nodes with real ones. Zero
+# except during that run.
+variable "work_nodes" {
+  type    = number
+  default = 0
+}
+
+# The L4 pool scales from zero, so it costs nothing until a GPU job is
+# admitted.
+variable "gpu_max_nodes" {
+  type    = number
+  default = 1
+}
+
+provider "google" {
+  project = var.project
+  region  = var.region
+  default_labels = {
+    atlas = "true"
+  }
+}
+
+locals {
+  labels = { atlas = "true" }
+}
+
+resource "google_compute_network" "atlas" {
+  name                    = "atlas"
+  auto_create_subnetworks = false
+}
+
+resource "google_compute_subnetwork" "atlas" {
+  name          = "atlas"
+  network       = google_compute_network.atlas.id
+  region        = var.region
+  ip_cidr_range = "10.10.0.0/20"
+  secondary_ip_range {
+    range_name    = "pods"
+    ip_cidr_range = "10.64.0.0/14"
+  }
+  secondary_ip_range {
+    range_name    = "services"
+    ip_cidr_range = "10.68.0.0/20"
+  }
+}
+
+resource "google_artifact_registry_repository" "atlas" {
+  repository_id = "atlas"
+  location      = var.region
+  format        = "DOCKER"
+  labels        = local.labels
+}
+
+resource "google_container_cluster" "atlas" {
+  name                     = "atlas"
+  location                 = var.zone
+  network                  = google_compute_network.atlas.id
+  subnetwork               = google_compute_subnetwork.atlas.id
+  remove_default_node_pool = true
+  initial_node_count       = 1
+  deletion_protection      = false
+  resource_labels          = local.labels
+
+  release_channel {
+    channel = "REGULAR"
+  }
+  ip_allocation_policy {
+    cluster_secondary_range_name  = "pods"
+    services_secondary_range_name = "services"
+  }
+  workload_identity_config {
+    workload_pool = "${var.project}.svc.id.goog"
+  }
+  # Metrics come from the in-cluster Prometheus; the managed collectors are
+  # off so the run does not pay for two monitoring stacks.
+  logging_config {
+    enable_components = ["SYSTEM_COMPONENTS"]
+  }
+  monitoring_config {
+    enable_components = ["SYSTEM_COMPONENTS"]
+    managed_prometheus {
+      enabled = false
+    }
+  }
+}
+
+resource "google_container_node_pool" "system" {
+  name       = "system"
+  cluster    = google_container_cluster.atlas.id
+  location   = var.zone
+  node_count = var.system_nodes
+  node_config {
+    machine_type    = "n2-standard-4"
+    spot            = true
+    disk_size_gb    = 50
+    disk_type       = "pd-balanced"
+    resource_labels = local.labels
+    labels          = { "atlas.dev/pool" = "system" }
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+  }
+}
+
+resource "google_container_node_pool" "work" {
+  name       = "work"
+  cluster    = google_container_cluster.atlas.id
+  location   = var.zone
+  node_count = var.work_nodes
+  node_config {
+    machine_type    = "n2-standard-8"
+    spot            = true
+    disk_size_gb    = 50
+    disk_type       = "pd-balanced"
+    resource_labels = local.labels
+    labels          = { "atlas.dev/pool" = "work" }
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    taint {
+      key    = "atlas.dev/work"
+      value  = "true"
+      effect = "NO_SCHEDULE"
+    }
+  }
+}
+
+resource "google_container_node_pool" "gpu" {
+  name     = "gpu"
+  cluster  = google_container_cluster.atlas.id
+  location = var.zone
+  autoscaling {
+    min_node_count = 0
+    max_node_count = var.gpu_max_nodes
+  }
+  initial_node_count = 0
+  node_config {
+    machine_type    = "g2-standard-8"
+    spot            = true
+    disk_size_gb    = 100
+    disk_type       = "pd-balanced"
+    resource_labels = local.labels
+    labels          = { "atlas.dev/pool" = "gpu" }
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    guest_accelerator {
+      type  = "nvidia-l4"
+      count = 1
+      gpu_driver_installation_config {
+        gpu_driver_version = "LATEST"
+      }
+    }
+  }
+}
+
+output "registry" {
+  value = "${var.region}-docker.pkg.dev/${var.project}/${google_artifact_registry_repository.atlas.repository_id}"
+}
+
+output "get_credentials" {
+  value = "gcloud container clusters get-credentials atlas --zone ${var.zone} --project ${var.project}"
+}
