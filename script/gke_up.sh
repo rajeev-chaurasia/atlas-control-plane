@@ -15,6 +15,8 @@ eval "$(terraform -chdir=deploy/terraform output -raw get_credentials)"
 
 if ! gcloud artifacts docker images describe "$REGISTRY/atlas:$VERSION" >/dev/null 2>&1; then
   gcloud builds submit --project "$PROJECT" --region us-central1 --config deploy/cloudbuild.yaml \
+    --service-account "$(terraform -chdir=deploy/terraform output -raw build_service_account)" \
+    --gcs-source-staging-dir "gs://$(terraform -chdir=deploy/terraform output -raw build_bucket)/source" \
     --substitutions "_REGISTRY=$REGISTRY,_VERSION=$VERSION" .
 fi
 

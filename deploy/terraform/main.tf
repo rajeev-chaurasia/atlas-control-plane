@@ -82,15 +82,40 @@ resource "google_artifact_registry_repository" "atlas" {
   labels        = local.labels
 }
 
+# Nodes run as their own account with only what they need: write logs and
+# metrics, and pull images. The project's default compute account is not
+# assumed to exist.
+resource "google_service_account" "nodes" {
+  account_id   = "atlas-nodes"
+  display_name = "Atlas GKE nodes"
+}
+
+resource "google_project_iam_member" "nodes" {
+  for_each = toset([
+    "roles/logging.logWriter",
+    "roles/monitoring.metricWriter",
+    "roles/monitoring.viewer",
+    "roles/artifactregistry.reader",
+  ])
+  project = var.project
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.nodes.email}"
+}
+
 resource "google_container_cluster" "atlas" {
   name                     = "atlas"
   location                 = var.zone
   network                  = google_compute_network.atlas.id
   subnetwork               = google_compute_subnetwork.atlas.id
+  depends_on               = [google_project_iam_member.nodes]
   remove_default_node_pool = true
   initial_node_count       = 1
-  deletion_protection      = false
-  resource_labels          = local.labels
+  node_config {
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+  deletion_protection = false
+  resource_labels     = local.labels
 
   release_channel {
     channel = "REGULAR"
@@ -127,6 +152,7 @@ resource "google_container_node_pool" "system" {
     disk_type       = "pd-balanced"
     resource_labels = local.labels
     labels          = { "atlas.dev/pool" = "system" }
+    service_account = google_service_account.nodes.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
     workload_metadata_config {
       mode = "GKE_METADATA"
@@ -146,6 +172,7 @@ resource "google_container_node_pool" "work" {
     disk_type       = "pd-balanced"
     resource_labels = local.labels
     labels          = { "atlas.dev/pool" = "work" }
+    service_account = google_service_account.nodes.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
     taint {
       key    = "atlas.dev/work"
@@ -171,6 +198,7 @@ resource "google_container_node_pool" "gpu" {
     disk_type       = "pd-balanced"
     resource_labels = local.labels
     labels          = { "atlas.dev/pool" = "gpu" }
+    service_account = google_service_account.nodes.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
     guest_accelerator {
       type  = "nvidia-l4"
@@ -188,4 +216,43 @@ output "registry" {
 
 output "get_credentials" {
   value = "gcloud container clusters get-credentials atlas --zone ${var.zone} --project ${var.project}"
+}
+
+# Cloud Build runs as its own account too, staging source in a bucket that
+# terraform destroy removes with everything in it.
+resource "google_service_account" "build" {
+  account_id   = "atlas-build"
+  display_name = "Atlas image builds"
+}
+
+resource "google_project_iam_member" "build" {
+  for_each = toset([
+    "roles/logging.logWriter",
+    "roles/artifactregistry.writer",
+  ])
+  project = var.project
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.build.email}"
+}
+
+resource "google_storage_bucket" "build" {
+  name                        = "atlas-build-${var.project}"
+  location                    = var.region
+  force_destroy               = true
+  uniform_bucket_level_access = true
+  labels                      = local.labels
+}
+
+resource "google_storage_bucket_iam_member" "build" {
+  bucket = google_storage_bucket.build.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.build.email}"
+}
+
+output "build_service_account" {
+  value = google_service_account.build.id
+}
+
+output "build_bucket" {
+  value = google_storage_bucket.build.name
 }

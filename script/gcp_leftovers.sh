@@ -30,6 +30,8 @@ check "atlas networks"          gcloud compute networks list --project "$PROJECT
 check "atlas firewall rules"    gcloud compute firewall-rules list --project "$PROJECT" --filter="network~atlas" --format="value(name)"
 check "atlas snapshots"         gcloud compute snapshots list --project "$PROJECT" --filter="labels.atlas=true" --format="value(name)"
 check "artifact repositories"   gcloud artifacts repositories list --project "$PROJECT" --location=us-central1 --filter="name~atlas" --format="value(name)"
+check "atlas service accounts"  gcloud iam service-accounts list --project "$PROJECT" --filter="email~^atlas-" --format="value(email)"
+check "atlas IAM bindings"      sh -c "gcloud projects get-iam-policy '$PROJECT' --flatten=bindings[].members --filter='bindings.members~atlas-(nodes|build)@' --format='value(bindings.role)'"
 check "atlas build buckets"     gcloud storage buckets list --project "$PROJECT" --filter="name~atlas" --format="value(name)"
 
 if [ "$found" = 1 ]; then

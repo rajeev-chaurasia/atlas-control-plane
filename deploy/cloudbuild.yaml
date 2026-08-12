@@ -5,6 +5,9 @@ substitutions:
   _VERSION: dev
 options:
   machineType: E2_HIGHCPU_8
+  # A build running as its own service account must log somewhere it can
+  # write; Cloud Logging needs no bucket.
+  logging: CLOUD_LOGGING_ONLY
   dynamicSubstitutions: true
 steps:
   - id: atlas
