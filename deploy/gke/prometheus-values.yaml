@@ -1,0 +1,43 @@
+# kube-prometheus-stack for the evidence cluster. Atlas's ServiceMonitors and
+# rules are picked up without matching this release's labels.
+prometheus:
+  prometheusSpec:
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    retention: 3d
+    scrapeInterval: 10s
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {memory: 4Gi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 20Gi}}
+kubelet:
+  serviceMonitor:
+    # KWOK nodes have no kubelet; scraping them only produces failed targets.
+    relabelings:
+      - sourceLabels: [__meta_kubernetes_endpoint_address_target_name]
+        regex: kwok-.*
+        action: drop
+prometheus-node-exporter:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: type, operator: NotIn, values: [kwok]}
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+grafana:
+  adminPassword: atlas-evidence-only
+  sidecar:
+    dashboards: {enabled: true, label: grafana_dashboard, searchNamespace: ALL}
+  additionalDataSources:
+    - name: Tempo
+      type: tempo
+      url: http://tempo.monitoring:3200

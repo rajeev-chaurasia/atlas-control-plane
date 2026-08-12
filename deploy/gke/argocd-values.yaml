@@ -1,0 +1,9 @@
+dex: {enabled: false}
+notifications: {enabled: false}
+applicationSet: {replicas: 0}
+configs:
+  params:
+    server.insecure: true
+    # The gate and atlasctl change the Application; Argo CD should apply
+    # those changes within seconds rather than at its default poll interval.
+    timeout.reconciliation: 30s

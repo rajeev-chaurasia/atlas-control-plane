@@ -1,0 +1,44 @@
+# Builds every image the GKE runs use, for linux/amd64. The fault images are
+# the same source built with one fault tag each, for release qualification.
+substitutions:
+  _REGISTRY: us-central1-docker.pkg.dev/PROJECT/atlas
+  _VERSION: dev
+options:
+  machineType: E2_HIGHCPU_8
+  dynamicSubstitutions: true
+steps:
+  - id: atlas
+    name: gcr.io/cloud-builders/docker
+    args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}", --build-arg, "VERSION=${_VERSION}", .]
+  - id: fault-crash
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}-fault-crash", --build-arg, "VERSION=${_VERSION}-fault-crash", --build-arg, TAGS=fault_crash, .]
+  - id: fault-slow
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}-fault-slow", --build-arg, "VERSION=${_VERSION}-fault-slow", --build-arg, TAGS=fault_slow, .]
+  - id: fault-errors
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}-fault-errors", --build-arg, "VERSION=${_VERSION}-fault-errors", --build-arg, TAGS=fault_errors, .]
+  - id: fault-unready
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}-fault-unready", --build-arg, "VERSION=${_VERSION}-fault-unready", --build-arg, TAGS=fault_unready, .]
+  - id: workload-cpu
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: [build, -t, "${_REGISTRY}/workload:cpu", workloads]
+  - id: workload-cuda
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: [build, -t, "${_REGISTRY}/workload:cuda", --build-arg, "BASE=pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime", workloads]
+images:
+  - "${_REGISTRY}/atlas:${_VERSION}"
+  - "${_REGISTRY}/atlas:${_VERSION}-fault-crash"
+  - "${_REGISTRY}/atlas:${_VERSION}-fault-slow"
+  - "${_REGISTRY}/atlas:${_VERSION}-fault-errors"
+  - "${_REGISTRY}/atlas:${_VERSION}-fault-unready"
+  - "${_REGISTRY}/workload:cpu"
+  - "${_REGISTRY}/workload:cuda"
