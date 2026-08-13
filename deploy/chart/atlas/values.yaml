@@ -27,6 +27,10 @@ controller:
   # -1 reads GPU capacity from nodes.
   clusterGPUs: -1
   kubeQPS: 200
+  # Evidence runs only: where workload pods may go. Empty means anywhere the
+  # scheduler likes, which is normal operation.
+  podTolerations: []
+  podNodeSelector: ""
   resources:
     requests: {cpu: 250m, memory: 256Mi}
     limits: {memory: 1Gi}

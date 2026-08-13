@@ -43,7 +43,7 @@ func meta(j store.Job, f int64) metav1.ObjectMeta {
 	}
 }
 
-func podSpec(j store.Job, restart corev1.RestartPolicy) corev1.PodTemplateSpec {
+func podSpec(j store.Job, restart corev1.RestartPolicy, place Placement) corev1.PodTemplateSpec {
 	sp := j.Spec
 	res := corev1.ResourceList{
 		corev1.ResourceCPU:    *resource.NewMilliQuantity(int64(sp.CPUMillis), resource.DecimalSI),
@@ -57,6 +57,7 @@ func podSpec(j store.Job, restart corev1.RestartPolicy) corev1.PodTemplateSpec {
 		limits[GPUResource] = q
 		tolerations = append(tolerations, corev1.Toleration{Key: string(GPUResource), Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule})
 	}
+	tolerations = append(tolerations, place.Tolerations...)
 	labels := map[string]string{
 		fence.LabelManaged: "true",
 		fence.LabelTenant:  j.TenantID,
@@ -71,6 +72,7 @@ func podSpec(j store.Job, restart corev1.RestartPolicy) corev1.PodTemplateSpec {
 			PriorityClassName:            "atlas-" + string(sp.Priority),
 			AutomountServiceAccountToken: &no,
 			Tolerations:                  tolerations,
+			NodeSelector:                 place.NodeSelector,
 			Containers: []corev1.Container{{
 				Name:    "main",
 				Image:   sp.Image,
@@ -91,10 +93,10 @@ func podSpec(j store.Job, restart corev1.RestartPolicy) corev1.PodTemplateSpec {
 	}
 }
 
-func trainingJob(j store.Job, f int64) *batchv1.Job {
+func trainingJob(j store.Job, f int64, place Placement) *batchv1.Job {
 	zero := int32(0)
 	ttl := int32(3600)
-	tpl := podSpec(j, corev1.RestartPolicyNever)
+	tpl := podSpec(j, corev1.RestartPolicyNever, place)
 	return &batchv1.Job{
 		ObjectMeta: meta(j, f),
 		Spec: batchv1.JobSpec{
@@ -108,10 +110,10 @@ func trainingJob(j store.Job, f int64) *batchv1.Job {
 	}
 }
 
-func inference(j store.Job, f int64) (*appsv1.Deployment, *corev1.Service) {
+func inference(j store.Job, f int64, place Placement) (*appsv1.Deployment, *corev1.Service) {
 	replicas := int32(j.Spec.Replicas)
 	deadline := int32(600)
-	tpl := podSpec(j, corev1.RestartPolicyAlways)
+	tpl := podSpec(j, corev1.RestartPolicyAlways, place)
 	c := &tpl.Spec.Containers[0]
 	c.Ports = []corev1.ContainerPort{{Name: "http", ContainerPort: int32(j.Spec.Port)}}
 	c.ReadinessProbe = &corev1.Probe{

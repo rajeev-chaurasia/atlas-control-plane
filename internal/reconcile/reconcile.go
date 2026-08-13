@@ -51,10 +51,19 @@ type Config struct {
 	// disappeared with a node.
 	StartTimeout time.Duration
 	Policy       lifecycle.Policy
+	// Placement is added to every workload pod. It is empty in normal
+	// operation; evidence runs use it to pin simulated jobs to KWOK nodes and
+	// the real-node comparison to its own pool.
+	Placement Placement
 	// Fencing off skips raising the Kubernetes fence and writes objects with
 	// fence 0, for the negative control. It cannot switch off the admission
 	// policy, which must be uninstalled for that run.
 	Fencing bool
+}
+
+type Placement struct {
+	Tolerations  []corev1.Toleration
+	NodeSelector map[string]string
 }
 
 type Reconciler struct {
@@ -351,9 +360,9 @@ func (r *Reconciler) create(ctx context.Context, j store.Job, auth store.Authori
 	var err error
 	switch j.Spec.Kind {
 	case spec.Training:
-		_, err = r.kube.BatchV1().Jobs(j.Namespace).Create(ctx, trainingJob(j, f), metav1.CreateOptions{})
+		_, err = r.kube.BatchV1().Jobs(j.Namespace).Create(ctx, trainingJob(j, f, r.cfg.Placement), metav1.CreateOptions{})
 	case spec.Inference:
-		d, svc := inference(j, f)
+		d, svc := inference(j, f, r.cfg.Placement)
 		_, err = r.kube.AppsV1().Deployments(j.Namespace).Create(ctx, d, metav1.CreateOptions{})
 		if err == nil || apierrors.IsAlreadyExists(err) {
 			if _, serr := r.kube.CoreV1().Services(j.Namespace).Create(ctx, svc, metav1.CreateOptions{}); serr != nil && !apierrors.IsAlreadyExists(serr) {

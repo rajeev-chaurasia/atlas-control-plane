@@ -256,7 +256,7 @@ func TestAPIServerRefusesAStaleFence(t *testing.T) {
 		t.Fatalf("fence did not rise: %d then %d", old.Fence, cur.Fence)
 	}
 
-	_, err := controller.BatchV1().Jobs(j.Namespace).Create(r.ctx, trainingJob(j, old.Fence), metav1.CreateOptions{})
+	_, err := controller.BatchV1().Jobs(j.Namespace).Create(r.ctx, trainingJob(j, old.Fence, Placement{}), metav1.CreateOptions{})
 	if err == nil || !isFenceDenial(err) {
 		t.Fatalf("stale write was not refused by the API server: %v", err)
 	}
@@ -338,12 +338,12 @@ func TestOwnershipPolicies(t *testing.T) {
 	rec.ensureTenants(r.ctx, r.shard)
 	j := r.admitted("k1")
 
-	wrongNS := trainingJob(j, auth.Fence)
+	wrongNS := trainingJob(j, auth.Fence, Placement{})
 	wrongNS.Namespace = fence.SystemNS
 	if _, err := controller.BatchV1().Jobs(fence.SystemNS).Create(r.ctx, wrongNS, metav1.CreateOptions{}); err == nil {
 		t.Error("controller wrote a tenant workload outside the tenant's namespace")
 	}
-	noShard := trainingJob(j, auth.Fence)
+	noShard := trainingJob(j, auth.Fence, Placement{})
 	delete(noShard.Labels, fence.LabelShard)
 	if _, err := controller.BatchV1().Jobs(j.Namespace).Create(r.ctx, noShard, metav1.CreateOptions{}); err == nil {
 		t.Error("controller wrote an object with no shard label, which no fence binding would check")

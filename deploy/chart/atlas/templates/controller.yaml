@@ -36,6 +36,12 @@ spec:
             - -kube-qps={{ $root.Values.controller.kubeQPS }}
             - -shards={{ .shards }}
             - -admission={{ .admission }}
+            {{- range $root.Values.controller.podTolerations }}
+            - -pod-toleration={{ . }}
+            {{- end }}
+            {{- with $root.Values.controller.podNodeSelector }}
+            - -pod-node-selector={{ . }}
+            {{- end }}
           env:
             {{- include "atlas.dbenv" $root | nindent 12 }}
             - name: POD_NAME

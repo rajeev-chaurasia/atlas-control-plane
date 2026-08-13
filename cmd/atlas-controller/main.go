@@ -52,6 +52,9 @@ func main() {
 	fencing := flag.Bool("fencing", true, "raise and carry shard fences; false only for the negative control")
 	gpuOverride := flag.Int("cluster-gpus", -1, "use this GPU count instead of reading nodes")
 	qps := flag.Float64("kube-qps", 200, "Kubernetes client queries per second")
+	var tolerations tolerationFlag
+	flag.Var(&tolerations, "pod-toleration", "key=value:Effect added to every workload pod; repeatable; evidence runs only")
+	nodeSelector := flag.String("pod-node-selector", "", "k=v,k=v added to every workload pod's node selector; evidence runs only")
 	flag.Parse()
 
 	ctx, cancel := run.Context()
@@ -82,6 +85,7 @@ func main() {
 	rec, factory := reconcile.New(s, kube, reconcile.Config{
 		Holder: *holder, SystemNamespace: *systemNS, Interval: *syncEvery, FenceSettle: *settle,
 		StartTimeout: *startTimeout, Policy: lifecycle.DefaultPolicy, Fencing: *fencing,
+		Placement: reconcile.Placement{Tolerations: tolerations, NodeSelector: parseSelector(*nodeSelector)},
 	})
 	nodes := informers.NewSharedInformerFactory(kube, 10*time.Minute)
 	nodeLister := nodes.Core().V1().Nodes().Lister()
@@ -205,6 +209,33 @@ func parseShards(v string) ([]int, error) {
 		out = append(out, n)
 	}
 	return out, nil
+}
+
+type tolerationFlag []corev1.Toleration
+
+func (t *tolerationFlag) String() string { return fmt.Sprint(*t) }
+
+func (t *tolerationFlag) Set(v string) error {
+	kv, effect, ok := strings.Cut(v, ":")
+	k, val, ok2 := strings.Cut(kv, "=")
+	if !ok || !ok2 {
+		return fmt.Errorf("toleration %q must be key=value:Effect", v)
+	}
+	*t = append(*t, corev1.Toleration{Key: k, Operator: corev1.TolerationOpEqual, Value: val, Effect: corev1.TaintEffect(effect)})
+	return nil
+}
+
+func parseSelector(v string) map[string]string {
+	if v == "" {
+		return nil
+	}
+	m := map[string]string{}
+	for _, kv := range strings.Split(v, ",") {
+		if k, val, ok := strings.Cut(kv, "="); ok {
+			m[k] = val
+		}
+	}
+	return m
 }
 
 func kubeConfig(path string) (*rest.Config, error) {
