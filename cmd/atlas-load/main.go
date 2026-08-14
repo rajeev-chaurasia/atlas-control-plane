@@ -105,6 +105,7 @@ func main() {
 	flag.DurationVar(&c.Drain, "drain", 45*time.Minute, "ownership mode: how long to wait for every job to finish")
 	flag.Float64Var(&c.InferenceFrac, "inference", 0.05, "fraction of jobs that are inference services, cancelled after their run time")
 	flag.StringVar(&c.Label, "label", "", "free-form run label recorded in run.json")
+	serve := flag.String("serve", "", "after the run, serve the output directory here until /done is requested")
 	flag.Parse()
 	c.DurationS, c.RunForMinS, c.RunForMaxS, c.KillEveryS = c.Duration.Seconds(), c.RunForMin.Seconds(), c.RunForMax.Seconds(), c.KillEvery.Seconds()
 	c.Transports, c.Version = []string{"http", "grpc"}, run.Version
@@ -157,6 +158,21 @@ func main() {
 	b, _ := json.MarshalIndent(c, "", "  ")
 	check(os.WriteFile(filepath.Join(*out, "run.json"), append(b, '\n'), 0o644))
 	slog.Info("load done", "requests", len(results), "all_terminal", c.AllTerminal)
+	if *serve != "" {
+		// The image has no shell or tar, so the collector downloads the
+		// files over HTTP and then tells the pod it may exit.
+		done := make(chan struct{})
+		mux := http.NewServeMux()
+		mux.Handle("/files/", http.StripPrefix("/files/", http.FileServer(http.Dir(*out))))
+		mux.HandleFunc("/done", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")); close(done) })
+		srv := &http.Server{Addr: *serve, Handler: mux}
+		go srv.ListenAndServe()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Hour):
+		}
+		srv.Close()
+	}
 }
 
 type gen struct {
