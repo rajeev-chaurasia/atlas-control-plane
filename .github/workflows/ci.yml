@@ -70,3 +70,18 @@ jobs:
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
           echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.37.0 -p path)" >> "$GITHUB_ENV"
       - run: go test -race -count=1 ./...
+
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Recompute every published number from the raw files and check the manifests
+        run: |
+          dirs=$(find evidence -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
+          [ -z "$dirs" ] || go run ./script/validate_evidence check $dirs
+      - name: Check the manifests with a tool this repository did not write
+        run: |
+          for d in evidence/*/; do [ -f "$d/SHA256SUMS" ] && (cd "$d" && sha256sum -c --quiet SHA256SUMS); done; true
