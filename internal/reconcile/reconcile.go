@@ -357,15 +357,17 @@ func (r *Reconciler) create(ctx context.Context, j store.Job, auth store.Authori
 		}
 		return err
 	}
+	fault.AfterClaim(ctx)
+	wctx := fault.WriteContext(ctx)
 	var err error
 	switch j.Spec.Kind {
 	case spec.Training:
-		_, err = r.kube.BatchV1().Jobs(j.Namespace).Create(ctx, trainingJob(j, f, r.cfg.Placement), metav1.CreateOptions{})
+		_, err = r.kube.BatchV1().Jobs(j.Namespace).Create(wctx, trainingJob(j, f, r.cfg.Placement), metav1.CreateOptions{})
 	case spec.Inference:
 		d, svc := inference(j, f, r.cfg.Placement)
-		_, err = r.kube.AppsV1().Deployments(j.Namespace).Create(ctx, d, metav1.CreateOptions{})
+		_, err = r.kube.AppsV1().Deployments(j.Namespace).Create(wctx, d, metav1.CreateOptions{})
 		if err == nil || apierrors.IsAlreadyExists(err) {
-			if _, serr := r.kube.CoreV1().Services(j.Namespace).Create(ctx, svc, metav1.CreateOptions{}); serr != nil && !apierrors.IsAlreadyExists(serr) {
+			if _, serr := r.kube.CoreV1().Services(j.Namespace).Create(wctx, svc, metav1.CreateOptions{}); serr != nil && !apierrors.IsAlreadyExists(serr) {
 				err = serr
 			}
 		}
@@ -423,6 +425,8 @@ func (r *Reconciler) adopt(ctx context.Context, j store.Job, auth store.Authorit
 		}
 		return err
 	}
+	fault.AfterClaim(ctx)
+	ctx = fault.WriteContext(ctx)
 	patch := []byte(`{"metadata":{"annotations":{"` + fence.AnnFence + `":"` + strconv.FormatInt(auth.Fence, 10) + `"}}}`)
 	var err error
 	switch j.Spec.Kind {

@@ -23,3 +23,7 @@ func BeforeWrite(ctx context.Context) error {
 }
 
 func Ready() bool { return true }
+
+func AfterClaim(context.Context) {}
+
+func WriteContext(ctx context.Context) context.Context { return ctx }

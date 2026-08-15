@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/fencemode"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/lifecycle"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/spec"
 )
@@ -293,6 +294,9 @@ func (s *Store) Apply(ctx context.Context, p lifecycle.Policy, a Authority, m Mo
 	}
 
 	fenceCheck := `EXISTS (SELECT 1 FROM leases l WHERE l.name = $6 AND l.fence = $3 AND l.holder IS NOT NULL FOR SHARE)`
+	if !fencemode.Enforced {
+		fenceCheck = `$6::text IS NOT NULL AND $3::bigint IS NOT NULL`
+	}
 	if a == APIAuthority {
 		fenceCheck = `$6 = 'api' AND $3 = 0`
 	}
@@ -331,11 +335,15 @@ func (s *Store) ClaimObject(ctx context.Context, a Authority, jobID string, atte
 		return err
 	}
 	defer tx.Rollback(ctx)
+	fenceCheck := `EXISTS (SELECT 1 FROM leases l WHERE l.name = $5 AND l.fence = $4 AND l.holder IS NOT NULL FOR SHARE)`
+	if !fencemode.Enforced {
+		fenceCheck = `$5::text IS NOT NULL AND $4::bigint IS NOT NULL`
+	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE specs SET object_name = $3, object_fence = $4, updated_at = clock_timestamp()
 		 WHERE id = $1 AND attempt = $2 AND state IN ('ADMITTED', 'RUNNING')
 		   AND (object_name IS NULL OR object_name = $3)
-		   AND EXISTS (SELECT 1 FROM leases l WHERE l.name = $5 AND l.fence = $4 AND l.holder IS NOT NULL FOR SHARE)`,
+		   AND `+fenceCheck,
 		jobID, attempt, name, a.Fence, a.Lease)
 	if err != nil {
 		return err
@@ -348,8 +356,8 @@ func (s *Store) ClaimObject(ctx context.Context, a Authority, jobID string, atte
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (spec_id, attempt) DO UPDATE SET fence = EXCLUDED.fence, holder = EXCLUDED.holder,
 		    lease = EXCLUDED.lease, claimed_at = clock_timestamp()
-		 WHERE attempts.object_name = EXCLUDED.object_name AND attempts.fence <= EXCLUDED.fence`,
-		jobID, attempt, name, a.Lease, a.Fence, a.Holder); err != nil {
+		 WHERE attempts.object_name = EXCLUDED.object_name AND (attempts.fence <= EXCLUDED.fence OR NOT $7)`,
+		jobID, attempt, name, a.Lease, a.Fence, a.Holder, fencemode.Enforced); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

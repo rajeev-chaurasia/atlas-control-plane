@@ -29,6 +29,14 @@ steps:
     name: gcr.io/cloud-builders/docker
     waitFor: ["-"]
     args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}-fault-unready", --build-arg, "VERSION=${_VERSION}-fault-unready", --build-arg, TAGS=fault_unready, .]
+  - id: fault-pause
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}-fault-pause", --build-arg, "VERSION=${_VERSION}-fault-pause", --build-arg, TAGS=fault_pause, .]
+  - id: nofence-pause
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}-nofence-pause", --build-arg, "VERSION=${_VERSION}-nofence-pause", --build-arg, "TAGS=nofence fault_pause", .]
   - id: workload-cpu
     name: gcr.io/cloud-builders/docker
     waitFor: ["-"]
@@ -43,5 +51,7 @@ images:
   - "${_REGISTRY}/atlas:${_VERSION}-fault-slow"
   - "${_REGISTRY}/atlas:${_VERSION}-fault-errors"
   - "${_REGISTRY}/atlas:${_VERSION}-fault-unready"
+  - "${_REGISTRY}/atlas:${_VERSION}-fault-pause"
+  - "${_REGISTRY}/atlas:${_VERSION}-nofence-pause"
   - "${_REGISTRY}/workload:cpu"
   - "${_REGISTRY}/workload:cuda"

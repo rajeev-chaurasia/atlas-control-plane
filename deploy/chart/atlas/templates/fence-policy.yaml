@@ -1,1 +1,3 @@
+{{- if .Values.fencePolicies }}
 {{ .Files.Get "files/fence-policy.yaml" }}
+{{- end }}

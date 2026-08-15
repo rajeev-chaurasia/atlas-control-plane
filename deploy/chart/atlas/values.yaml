@@ -12,6 +12,10 @@ api:
     requests: {cpu: 250m, memory: 128Mi}
     limits: {memory: 512Mi}
 
+# The admission policies that make the API server enforce shard fences. Off
+# only for the negative control, whose image is also built without fences.
+fencePolicies: true
+
 controller:
   replicas: 2
   leaseTTL: 10s

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/fencemode"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/lease"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/lifecycle"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/spec"
@@ -74,7 +75,16 @@ func TestMovesNeedTheCurrentFence(t *testing.T) {
 
 	m := store.Move{JobID: j.ID, From: lifecycle.Queued, Attempt: 1, Event: lifecycle.Admit}
 	stale := store.Authority{Lease: "admission", Fence: old.Fence, Holder: "a"}
-	if _, err := s.Apply(ctx, lifecycle.DefaultPolicy, stale, m, j.MaxAttempts); !errors.Is(err, store.ErrStale) {
+	_, err := s.Apply(ctx, lifecycle.DefaultPolicy, stale, m, j.MaxAttempts)
+	if !fencemode.Enforced {
+		// The negative control's build: the stale holder must get through,
+		// or that run would not be testing an unfenced system at all.
+		if err != nil {
+			t.Fatalf("the nofence build still refused a stale fence: %v", err)
+		}
+		return
+	}
+	if !errors.Is(err, store.ErrStale) {
 		t.Fatalf("stale fence moved the job: %v", err)
 	}
 	now := store.Authority{Lease: "admission", Fence: cur.Fence, Holder: "b"}
