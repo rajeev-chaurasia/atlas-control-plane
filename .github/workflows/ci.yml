@@ -84,4 +84,6 @@ jobs:
           [ -z "$dirs" ] || go run ./script/validate_evidence check $dirs
       - name: Check the manifests with a tool this repository did not write
         run: |
-          for d in evidence/*/; do [ -f "$d/SHA256SUMS" ] && (cd "$d" && sha256sum -c --quiet SHA256SUMS); done; true
+          for d in evidence/*/; do
+            if [ -f "$d/SHA256SUMS" ]; then (cd "$d" && sha256sum -c --quiet SHA256SUMS) || exit 1; fi
+          done
