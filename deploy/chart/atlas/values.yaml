@@ -71,3 +71,5 @@ gate:
   app: atlas
   soak: 5m
   deadline: 15m
+  # Negative control only: promote every canary without looking.
+  blind: false

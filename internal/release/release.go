@@ -133,3 +133,15 @@ func sortedKeys(m map[string]string) []string {
 	}
 	return out
 }
+
+// Restore sets the stable tag back by hand. Only the negative control uses
+// it, to undo what its blind gate promoted.
+func (a *App) Restore(ctx context.Context, tag string) error {
+	st, err := a.State(ctx)
+	if err != nil {
+		return err
+	}
+	p := st.Params
+	p["image.tag"], p["canary.enabled"] = tag, "false"
+	return a.patch(ctx, p, map[string]string{AnnDecision: "restored:" + tag})
+}

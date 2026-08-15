@@ -61,6 +61,7 @@ spec:
             - -app={{ .Values.gate.app }}
             - -soak={{ .Values.gate.soak }}
             - -deadline={{ .Values.gate.deadline }}
+            - -blind={{ .Values.gate.blind }}
           ports:
             - {name: ops, containerPort: 9090}
           resources:

@@ -31,6 +31,7 @@ func main() {
 	deadline := flag.Duration("deadline", 15*time.Minute, "roll back a canary still undecided after this long")
 	every := flag.Duration("every", 15*time.Second, "evaluation interval")
 	ops := flag.String("ops", ":9090", "metrics address")
+	blind := flag.Bool("blind", false, "negative control: promote every canary at the end of its soak without looking")
 	kubeconfig := flag.String("kubeconfig", os.Getenv("KUBECONFIG"), "kubeconfig; in-cluster when empty")
 	flag.Parse()
 
@@ -54,7 +55,7 @@ func main() {
 	t := time.NewTicker(*every)
 	defer t.Stop()
 	for ctx.Err() == nil {
-		if err := step(ctx, app, p, *soak, *deadline); err != nil {
+		if err := step(ctx, app, p, *soak, *deadline, *blind); err != nil {
 			slog.Warn("gate step", "err", err)
 		}
 		select {
@@ -64,7 +65,7 @@ func main() {
 	}
 }
 
-func step(ctx context.Context, app *release.App, p gate.Prom, soak, deadline time.Duration) error {
+func step(ctx context.Context, app *release.App, p gate.Prom, soak, deadline time.Duration, blind bool) error {
 	st, err := app.State(ctx)
 	if err != nil || !st.Canary {
 		return err
@@ -73,6 +74,9 @@ func step(ctx context.Context, app *release.App, p gate.Prom, soak, deadline tim
 	v, err := gate.Evaluate(ctx, p, gate.Default, age >= soak)
 	if err != nil {
 		return err
+	}
+	if blind {
+		v = gate.Verdict{Final: age >= soak, Promote: true, Reasons: []string{"blind gate"}, Measured: v.Measured}
 	}
 	if !v.Final && age > deadline {
 		v.Final, v.Reasons = true, append(v.Reasons, fmt.Sprintf("undecided after %s", deadline))
