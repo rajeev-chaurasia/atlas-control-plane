@@ -54,6 +54,7 @@ type Summary struct {
 	Timeline          *Timing  `json:"timeline,omitempty"`
 	ControllerKills   int      `json:"controller_kills"`
 	Audit             *Audit   `json:"audit,omitempty"`
+	Chaos             *Chaos   `json:"chaos,omitempty"`
 	Files             []string `json:"files"`
 }
 
@@ -64,6 +65,21 @@ type Timing struct {
 	SaturatedSeconds       int     `json:"saturated_seconds"`
 	MedianRunningSaturated float64 `json:"median_running_while_saturated"`
 	MinRunningSaturated    int     `json:"min_running_while_saturated"`
+}
+
+type Chaos struct {
+	Injections  int                  `json:"injections"`
+	Recovered   int                  `json:"recovered"`
+	ByCategory  map[string]*Category `json:"by_category"`
+	Unrecovered []string             `json:"unrecovered"`
+}
+
+type Category struct {
+	Injections int     `json:"injections"`
+	Recovered  int     `json:"recovered"`
+	P50S       float64 `json:"recovery_p50_seconds"`
+	MaxS       float64 `json:"recovery_max_seconds"`
+	seconds    []float64
 }
 
 type Audit struct {
@@ -123,8 +139,11 @@ func summarize(dir string) (*Summary, error) {
 		json.Compact(&compact, b)
 		s.Run = compact.Bytes()
 	}
+	if b, err := os.ReadFile(filepath.Join(dir, "injections.jsonl")); err == nil {
+		s.Chaos = chaos(b)
+	}
 	rows, err := readCSV(filepath.Join(dir, "requests.csv"))
-	if err != nil {
+	if err != nil && s.Chaos == nil {
 		return nil, err
 	}
 	var ok, all []float64
@@ -216,6 +235,44 @@ func summarize(dir string) (*Summary, error) {
 		s.Files = append(s.Files, filepath.Base(f))
 	}
 	return s, nil
+}
+
+func chaos(b []byte) *Chaos {
+	c := &Chaos{ByCategory: map[string]*Category{}, Unrecovered: []string{}}
+	for _, line := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
+		var inj struct {
+			ID         int     `json:"id"`
+			Category   string  `json:"category"`
+			Kind       string  `json:"kind"`
+			Recovered  bool    `json:"recovered"`
+			RecoveredS float64 `json:"recovery_seconds"`
+			Detail     string  `json:"detail"`
+		}
+		if json.Unmarshal(line, &inj) != nil {
+			continue
+		}
+		cat := c.ByCategory[inj.Category]
+		if cat == nil {
+			cat = &Category{}
+			c.ByCategory[inj.Category] = cat
+		}
+		c.Injections++
+		cat.Injections++
+		if inj.Recovered {
+			c.Recovered++
+			cat.Recovered++
+			cat.seconds = append(cat.seconds, inj.RecoveredS)
+		} else {
+			c.Unrecovered = append(c.Unrecovered, fmt.Sprintf("%d %s: %s", inj.ID, inj.Kind, inj.Detail))
+		}
+	}
+	for _, cat := range c.ByCategory {
+		if len(cat.seconds) > 0 {
+			sort.Float64s(cat.seconds)
+			cat.P50S, cat.MaxS = rank(cat.seconds, 0.5), cat.seconds[len(cat.seconds)-1]
+		}
+	}
+	return c
 }
 
 func latency(v []float64) Latency {
