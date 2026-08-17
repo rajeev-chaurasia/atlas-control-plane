@@ -84,6 +84,8 @@ jobs:
         run: |
           dirs=$(find evidence -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
           [ -z "$dirs" ] || go run ./script/validate_evidence check $dirs
+      - name: Fail if the README quotes a number the evidence does not say
+        run: go run ./script/readme_numbers -check
       - name: Check the manifests with a tool this repository did not write
         run: |
           for d in evidence/*/; do
