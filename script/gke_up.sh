@@ -38,8 +38,14 @@ helm upgrade --install argocd argo/argo-cd -n argocd --create-namespace --versio
 # KWOK: simulated nodes for the saturation run. The controller only acts on
 # nodes annotated kwok.x-k8s.io/node=fake, so real nodes are untouched.
 KWOK=v0.8.0
-kubectl apply -f "https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK}/kwok.yaml"
-kubectl apply -f "https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK}/stage-fast.yaml"
+# GKE refuses KWOK's FlowSchema, which claims the reserved "exempt" priority
+# level, so it is dropped; the controller works without it, only with API
+# priority and fairness applied to it like any other client.
+curl -sSL "https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK}/kwok.yaml" \
+  | python3 -c "import sys,re;docs=re.split(r'(?m)^---\\s*$',sys.stdin.read());print('\\n---\\n'.join(d for d in docs if not re.search(r'(?m)^kind: FlowSchema',d)))" \
+  | kubectl apply -f - >/dev/null
+kubectl apply -f "https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK}/stage-fast.yaml" >/dev/null
+kubectl apply -f deploy/kwok/pod-complete.yaml
 
 kubectl create namespace atlas-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 mkdir -p var
