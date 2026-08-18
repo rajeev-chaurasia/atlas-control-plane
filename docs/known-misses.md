@@ -37,11 +37,13 @@ claims are weaker than they look, stated before they have to find it.
 
 ## Evidence
 
-- **Most saturation pods ran on KWOK nodes.** The API server, scheduler, Job
-  controller and Atlas are real; kubelets, image pulls and container start-up
-  are not. A run at lower load on real nodes is published beside it to show the
-  difference.
-- **One real GPU.** The project's quota is a single L4, so the GPU path is
-  proven end to end once for training and once for inference. Quota
-  enforcement at scale is shown against simulated GPUs.
+- **The scale runs count GPUs that are not there.** Work nodes advertise
+  `nvidia.com/gpu` as an extended resource on CPU machines. Every pod, kubelet
+  and container is real, and the scheduler and quotas account for the GPUs
+  exactly as for real ones, but the workloads are `sleep`.
+- **KWOK was tried and dropped.** GKE's cloud node controller deletes any Node
+  without a VM behind it, and a GKE admission policy forbids pointing a node's
+  provider id at another VM, so simulated nodes cannot live on GKE. The scale
+  runs moved to real nodes instead, which is stronger evidence at the cost of
+  fewer nodes.
 - **Tokens are static.** Tenant tokens are hashed at rest but never rotate.

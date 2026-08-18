@@ -52,8 +52,7 @@ type Config struct {
 	StartTimeout time.Duration
 	Policy       lifecycle.Policy
 	// Placement is added to every workload pod. It is empty in normal
-	// operation; evidence runs use it to pin simulated jobs to KWOK nodes and
-	// the real-node comparison to its own pool.
+	// operation; evidence runs use it to keep tenant work on its own node pool.
 	Placement Placement
 	// Fencing off skips raising the Kubernetes fence and writes objects with
 	// fence 0, for the negative control. It cannot switch off the admission

@@ -22,13 +22,12 @@ The training and inference workloads are deliberately small. They exist to
 prove that a job admitted by Atlas reaches a real GPU, runs, and reports back,
 not to say anything about the model it trains.
 
-## Simulated nodes are not a performance result for nodes
+## Advertised GPUs are not GPU performance
 
-The saturation runs place most of their pods on KWOK nodes, which have no
-kubelet and no container runtime. The API server, kube-scheduler, the Job
-controller and Atlas are all real; pod start-up, image pulls and GPU runtime
-behaviour are not. Numbers from those runs describe the control plane only,
-and a separate run at lower load on real nodes shows how far the two differ.
+The scale runs use real nodes, kubelets and containers, but the GPUs on the
+work nodes are an extended resource advertised on CPU machines. The scheduler,
+quotas and Atlas count them exactly as they would real GPUs; nothing runs on
+them. The numbers describe the control plane, not GPU runtime behaviour.
 
 ## One cluster, one region
 

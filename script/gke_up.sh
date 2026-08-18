@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Creates the GKE evidence cluster and installs everything around Atlas:
-# CloudNativePG, kube-prometheus-stack, an OpenTelemetry collector, Argo CD,
-# and the KWOK controller. Atlas itself is then deployed by Argo CD.
+# CloudNativePG, kube-prometheus-stack, Tempo, an OpenTelemetry collector and
+# Argo CD. Atlas itself is then deployed by Argo CD.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROJECT=${PROJECT:?set PROJECT}
@@ -34,18 +34,6 @@ helm upgrade --install tempo grafana/tempo -n monitoring --version 1.24.4 --wait
 helm upgrade --install otel-collector open-telemetry/opentelemetry-collector -n monitoring --version 0.183.2 \
   -f deploy/gke/otel-values.yaml --wait
 helm upgrade --install argocd argo/argo-cd -n argocd --create-namespace --version 10.20.0 -f deploy/gke/argocd-values.yaml --wait
-
-# KWOK: simulated nodes for the saturation run. The controller only acts on
-# nodes annotated kwok.x-k8s.io/node=fake, so real nodes are untouched.
-KWOK=v0.8.0
-# GKE refuses KWOK's FlowSchema, which claims the reserved "exempt" priority
-# level, so it is dropped; the controller works without it, only with API
-# priority and fairness applied to it like any other client.
-curl -sSL "https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK}/kwok.yaml" \
-  | python3 -c "import sys,re;docs=re.split(r'(?m)^---\\s*$',sys.stdin.read());print('\\n---\\n'.join(d for d in docs if not re.search(r'(?m)^kind: FlowSchema',d)))" \
-  | kubectl apply -f - >/dev/null
-kubectl apply -f "https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK}/stage-fast.yaml" >/dev/null
-kubectl apply -f deploy/kwok/pod-complete.yaml
 
 kubectl create namespace atlas-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 mkdir -p var

@@ -148,7 +148,7 @@ a conflict (409 or `ALREADY_EXISTS`), never a second job.
 | `internal/gate`, `internal/release` | The release gate and the Argo CD driver |
 | `internal/audit`, `cmd/atlas-audit` | The ownership audit, written independently of the write path |
 | `cmd/atlas-load`, `cmd/atlas-chaos` | The evidence harnesses |
-| `deploy/` | Helm chart, Argo CD Application, Terraform for GKE, KWOK stages |
+| `deploy/` | Helm chart, Argo CD Application, Terraform for GKE, monitoring values |
 | `evidence/` | Raw results, summaries and manifests |
 
 ## Running it

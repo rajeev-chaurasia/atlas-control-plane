@@ -15,20 +15,6 @@ prometheus:
         spec:
           accessModes: [ReadWriteOnce]
           resources: {requests: {storage: 20Gi}}
-kubelet:
-  serviceMonitor:
-    # KWOK nodes have no kubelet; scraping them only produces failed targets.
-    relabelings:
-      - sourceLabels: [__meta_kubernetes_endpoint_address_target_name]
-        regex: kwok-.*
-        action: drop
-prometheus-node-exporter:
-  affinity:
-    nodeAffinity:
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-              - {key: type, operator: NotIn, values: [kwok]}
 alertmanager:
   alertmanagerSpec:
     resources:
