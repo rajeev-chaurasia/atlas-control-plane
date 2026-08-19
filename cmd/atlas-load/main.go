@@ -100,7 +100,7 @@ func main() {
 	flag.DurationVar(&c.RunForMin, "run-min", 30*time.Second, "shortest simulated job run time")
 	flag.DurationVar(&c.RunForMax, "run-max", 120*time.Second, "longest simulated job run time")
 	flag.DurationVar(&c.KillEvery, "kill-every", 0, "delete a random controller pod this often; 0 disables")
-	flag.StringVar(&c.Image, "image", "registry.k8s.io/pause:3.10", "workload image; KWOK nodes never pull it")
+	flag.StringVar(&c.Image, "image", "busybox:1.36", "workload image; it must have sleep")
 	flag.IntVar(&c.Outstanding, "outstanding", 4000, "requests in flight before the generator itself would block")
 	flag.DurationVar(&c.Drain, "drain", 45*time.Minute, "ownership mode: how long to wait for every job to finish")
 	flag.Float64Var(&c.InferenceFrac, "inference", 0.05, "fraction of jobs that are inference services, cancelled after their run time")
@@ -215,11 +215,15 @@ func (g *gen) next(i int) sent {
 	key := fmt.Sprintf("load-%d-%d", g.c.Seed, i)
 	body := map[string]any{
 		"kind": "training", "name": "load", "idempotency_key": key, "priority": pri, "gpus": gpus,
-		"image": g.c.Image, "cpu_millis": 100, "memory_mib": 64,
-		"pod_annotations": map[string]string{"workload.atlas.dev/run-for": fmt.Sprintf("%ds", int(runFor.Seconds()))},
+		"image": g.c.Image, "command": []string{"sleep", strconv.Itoa(int(runFor.Seconds()))},
+		"cpu_millis": 10, "memory_mib": 16,
 	}
 	if g.rng.Float64() < g.c.InferenceFrac {
+		// busybox's httpd answers the readiness probe on /healthz, so the
+		// service really becomes available; the generator cancels it once
+		// its run time has passed.
 		body["kind"], body["name"], body["replicas"], body["gpus"] = "inference", "serve", 1, 0
+		body["command"] = []string{"sh", "-c", "mkdir -p /tmp/w && echo ok > /tmp/w/healthz && exec httpd -f -p 8080 -h /tmp/w"}
 	}
 	s := sent{tenant: t, key: key, body: body}
 	g.sent = append(g.sent, s)
@@ -309,7 +313,7 @@ func (g *gen) do(ctx context.Context, s sent, transport string) result {
 	}
 	ps := &atlasv1.Spec{
 		Kind: atlasv1.Kind_KIND_TRAINING, Name: s.body["name"].(string), IdempotencyKey: s.key, Gpus: int32(s.body["gpus"].(int)),
-		Image: g.c.Image, CpuMillis: 100, MemoryMib: 64, PodAnnotations: s.body["pod_annotations"].(map[string]string),
+		Image: g.c.Image, Command: s.body["command"].([]string), CpuMillis: 10, MemoryMib: 16,
 	}
 	switch s.body["priority"] {
 	case "high":

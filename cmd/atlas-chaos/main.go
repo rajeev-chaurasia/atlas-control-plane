@@ -80,6 +80,7 @@ func main() {
 	only := flag.String("only", "", "comma list of categories to run (pod,node,dependency,release)")
 	blind := flag.Bool("blind", false, "negative control: expect the gate to be replaced by one that promotes anything")
 	reps := flag.Int("reps", 0, "override the number of each kind; 0 uses the plan")
+	image := flag.String("image", "busybox:1.36", "background workload image; it must have sleep")
 	flag.Parse()
 
 	ctx, cancel := run.Context()
@@ -88,7 +89,7 @@ func main() {
 	check(err)
 	h := &harness{
 		kube: kubernetes.NewForConfigOrDie(cfg), app: release.New(dynamic.NewForConfigOrDie(cfg), "argocd", "atlas"),
-		zone: *zone, project: *project, version: *version, image: "busybox:1.36",
+		zone: *zone, project: *project, version: *version, image: *image,
 		timeout: 8 * time.Minute, rtimeout: 15 * time.Minute, blind: *blind,
 	}
 	raw, err := os.ReadFile(*tenantsFile)
