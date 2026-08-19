@@ -29,11 +29,17 @@ variable "system_nodes" {
   default = 3
 }
 
-# Extra nodes for the run that compares KWOK nodes with real ones. Zero
-# except during that run.
+# Nodes for tenant workloads during the evidence runs. Zero except during a
+# run. Small machines, because the number of pods a node may run, not its CPU,
+# is what bounds concurrency for tiny workloads.
 variable "work_nodes" {
   type    = number
   default = 0
+}
+
+variable "work_machine" {
+  type    = string
+  default = "n2-standard-2"
 }
 
 # The L4 pool scales from zero, so it costs nothing until a GPU job is
@@ -65,6 +71,9 @@ resource "google_compute_subnetwork" "atlas" {
   network       = google_compute_network.atlas.id
   region        = var.region
   ip_cidr_range = "10.10.0.0/20"
+  # Private work nodes pull from Artifact Registry through this rather than
+  # through a NAT gateway.
+  private_ip_google_access = true
   secondary_ip_range {
     range_name    = "pods"
     ip_cidr_range = "10.64.0.0/14"
@@ -113,6 +122,13 @@ resource "google_container_cluster" "atlas" {
   node_config {
     service_account = google_service_account.nodes.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+  # GKE reports the first node pool's settings back as the cluster's
+  # node_config, and any difference forces the whole cluster to be
+  # replaced. The pools are managed below; this block only seeds the
+  # default pool that is removed on creation.
+  lifecycle {
+    ignore_changes = [node_config]
   }
   deletion_protection = false
   resource_labels     = local.labels
@@ -165,8 +181,13 @@ resource "google_container_node_pool" "work" {
   cluster    = google_container_cluster.atlas.id
   location   = var.zone
   node_count = var.work_nodes
+  # Private nodes: the project's quota allows few external addresses, and
+  # workload nodes need none.
+  network_config {
+    enable_private_nodes = true
+  }
   node_config {
-    machine_type    = "n2-standard-8"
+    machine_type    = var.work_machine
     spot            = true
     disk_size_gb    = 50
     disk_type       = "pd-balanced"
