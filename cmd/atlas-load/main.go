@@ -96,7 +96,7 @@ func main() {
 	flag.DurationVar(&c.Duration, "duration", 10*time.Minute, "saturation mode run time")
 	flag.Uint64Var(&c.Seed, "seed", 1, "seed for tenant choice, job mix and run times")
 	flag.Float64Var(&c.DupRatio, "dup", 0.05, "fraction of submissions that replay an earlier idempotency key")
-	flag.Float64Var(&c.ZipfS, "zipf", 1.1, "tenant skew; larger is more skewed")
+	flag.Float64Var(&c.ZipfS, "zipf", 1.1, "tenant skew; larger is more skewed, 0 picks tenants uniformly")
 	flag.DurationVar(&c.RunForMin, "run-min", 30*time.Second, "shortest simulated job run time")
 	flag.DurationVar(&c.RunForMax, "run-max", 120*time.Second, "longest simulated job run time")
 	flag.DurationVar(&c.KillEvery, "kill-every", 0, "delete a random controller pod this often; 0 disables")
@@ -131,7 +131,9 @@ func main() {
 	hc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 512, MaxConnsPerHost: 1024}}
 
 	g := &gen{c: &c, ts: ts, rng: rand.New(rand.NewPCG(c.Seed, 7)), http: *httpURL, hc: hc, gc: gc}
-	g.zipf = rand.NewZipf(g.rng, c.ZipfS, 1, uint64(len(ts)-1))
+	if c.ZipfS > 1 {
+		g.zipf = rand.NewZipf(g.rng, c.ZipfS, 1, uint64(len(ts)-1))
+	}
 
 	c.Started = time.Now().UTC()
 	tctx, stopTimeline := context.WithCancel(context.Background())
@@ -202,7 +204,10 @@ func (g *gen) next(i int) sent {
 	}
 	// Zipf over a shuffled order would be fairer to tenant ids, but a fixed
 	// order keeps the heaviest tenants the same across runs with one seed.
-	t := int(g.zipf.Uint64())
+	t := g.rng.IntN(len(g.ts))
+	if g.zipf != nil {
+		t = int(g.zipf.Uint64())
+	}
 	runFor := g.c.RunForMin + time.Duration(g.rng.Float64()*float64(g.c.RunForMax-g.c.RunForMin))
 	gpus := 0
 	switch r := g.rng.Float64(); {
