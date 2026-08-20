@@ -55,5 +55,5 @@ awk -v tag="$VERSION" -v repo="$REGISTRY/atlas" '
       /name: image.repository/ {sub(/REPLACED_BY_SCRIPT/, repo)}
       {print}' deploy/argocd/application.yaml | kubectl apply -f -
 echo "waiting for Argo CD to deploy Atlas"
-kubectl -n argocd wait application/atlas --for=jsonpath='{.status.health.status}'=Healthy --timeout=15m
+until [ "$(kubectl -n argocd get application atlas -o jsonpath='{.status.sync.status}/{.status.health.status}')" = Synced/Healthy ]; do sleep 10; done
 kubectl -n atlas-system get pods

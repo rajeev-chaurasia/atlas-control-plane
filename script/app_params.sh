@@ -17,7 +17,10 @@ for kv in sys.argv[2:]:
 print(json.dumps({"spec": {"source": {"helm": {"parameters": [{"name": k, "value": v} for k, v in sorted(params.items())]}}}}))
 PY
 )
+BEFORE=$(kubectl -n argocd get application atlas -o jsonpath='{.status.reconciledAt}')
 kubectl -n argocd patch application atlas --type merge -p "$NEW" >/dev/null
+# The status still says Synced from before the patch until Argo CD looks again.
+until [ "$(kubectl -n argocd get application atlas -o jsonpath='{.status.reconciledAt}')" != "$BEFORE" ]; do sleep 2; done
 until [ "$(kubectl -n argocd get application atlas -o jsonpath='{.status.sync.status}/{.status.health.status}')" = "Synced/Healthy" ]; do sleep 5; done
 kubectl -n atlas-system rollout status deploy/atlas-controller --timeout=5m >/dev/null
 echo "parameters applied"
