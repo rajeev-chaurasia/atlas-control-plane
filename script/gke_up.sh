@@ -8,12 +8,21 @@ PROJECT=${PROJECT:?set PROJECT}
 VERSION=${VERSION:-$(git rev-parse --short HEAD)}
 TENANTS=${TENANTS:-96}
 
-terraform -chdir=deploy/terraform init -input=false >/dev/null
-terraform -chdir=deploy/terraform apply -input=false -auto-approve -var "project=$PROJECT"
+# PLATFORM_ONLY=1 reinstalls everything on an existing cluster and leaves
+# infrastructure and images alone.
+if [ "${PLATFORM_ONLY:-}" != 1 ]; then
+  terraform -chdir=deploy/terraform init -input=false >/dev/null
+  terraform -chdir=deploy/terraform plan -input=false -var "project=$PROJECT" -out=tfplan >/dev/null
+  if terraform -chdir=deploy/terraform show -no-color tfplan | grep -q "must be replaced"; then
+    echo "the plan replaces existing resources; review it with terraform show before applying" >&2
+    exit 1
+  fi
+  terraform -chdir=deploy/terraform apply -input=false tfplan
+fi
 REGISTRY=$(terraform -chdir=deploy/terraform output -raw registry)
 eval "$(terraform -chdir=deploy/terraform output -raw get_credentials)"
 
-if ! gcloud artifacts docker images describe "$REGISTRY/atlas:$VERSION" >/dev/null 2>&1; then
+if [ "${PLATFORM_ONLY:-}" != 1 ] && ! gcloud artifacts docker images describe "$REGISTRY/atlas:$VERSION" >/dev/null 2>&1; then
   gcloud builds submit --project "$PROJECT" --region us-central1 --config deploy/cloudbuild.yaml \
     --service-account "$(terraform -chdir=deploy/terraform output -raw build_service_account)" \
     --gcs-source-staging-dir "gs://$(terraform -chdir=deploy/terraform output -raw build_bucket)/source" \

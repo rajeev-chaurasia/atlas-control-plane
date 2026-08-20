@@ -187,10 +187,12 @@ resource "google_container_node_pool" "work" {
     enable_private_nodes = true
   }
   node_config {
-    machine_type    = var.work_machine
-    spot            = true
-    disk_size_gb    = 50
-    disk_type       = "pd-balanced"
+    machine_type = var.work_machine
+    spot         = true
+    # Standard disks: SSD capacity has a small regional quota that sixteen
+    # nodes would exhaust, and these nodes only run sleeps.
+    disk_size_gb    = 30
+    disk_type       = "pd-standard"
     resource_labels = local.labels
     labels          = { "atlas.dev/pool" = "work" }
     service_account = google_service_account.nodes.email

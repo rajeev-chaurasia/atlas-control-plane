@@ -1,0 +1,12 @@
+# Rebuilds only the control plane image, for changes that do not touch the
+# workloads or the fault builds.
+substitutions:
+  _REGISTRY: us-central1-docker.pkg.dev/PROJECT/atlas
+  _VERSION: dev
+options:
+  logging: CLOUD_LOGGING_ONLY
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -t, "${_REGISTRY}/atlas:${_VERSION}", --build-arg, "VERSION=${_VERSION}", .]
+images:
+  - "${_REGISTRY}/atlas:${_VERSION}"
