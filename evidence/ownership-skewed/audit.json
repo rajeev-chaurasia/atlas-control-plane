@@ -1,0 +1,29 @@
+{
+  "at": "2026-11-30T00:28:54.072475Z",
+  "objects": 7877,
+  "jobs": 9329,
+  "tenants": 96,
+  "transitions": 21241,
+  "violations": {
+    "cross_tenant_object": 0,
+    "duplicate_live_attempt": 0,
+    "ledger_chain_broken": 0,
+    "move_under_superseded_fence": 0,
+    "orphan_object": 0,
+    "stale_fence_object": 0,
+    "tenant_concurrency_exceeded": 0,
+    "tenant_gpu_quota_exceeded": 0,
+    "terminal_twice": 0,
+    "unclaimed_object": 0,
+    "unrecorded_fence_object": 0
+  },
+  "total_violations": 0,
+  "jobs_by_state": {
+    "ADMITTED": 10,
+    "CANCELLED": 455,
+    "QUEUED": 995,
+    "RUNNING": 65,
+    "SUCCEEDED": 7804
+  },
+  "findings": null
+}
