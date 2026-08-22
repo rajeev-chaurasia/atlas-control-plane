@@ -342,7 +342,7 @@ func (h *harness) killAPIPod(ctx context.Context, inj *Injection) {
 	h.killPod(ctx, inj, "app.kubernetes.io/name=atlas-api")
 }
 
-// killWorkloadPod kills a running tenant pod. Its Job fails, and Atlas must
+// killWorkloadPod kills a running tenant pod. The attempt fails, and Atlas must
 // retry the job to success through a new attempt.
 func (h *harness) killWorkloadPod(ctx context.Context, inj *Injection) {
 	l, err := h.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: "atlas.dev/managed=true", FieldSelector: "status.phase=Running"})

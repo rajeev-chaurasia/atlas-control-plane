@@ -88,7 +88,7 @@ func Policies(ns string) ([]*admv1.ValidatingAdmissionPolicy, []*admv1.Validatin
 		Expression: fmt.Sprintf("request.userInfo.username == '%s'", Username(ns)),
 	}}
 	workloads := &admv1.MatchResources{ResourceRules: []admv1.NamedRuleWithOperations{
-		rule("batch", "jobs", admv1.Create, admv1.Update),
+		rule("", "pods", admv1.Create, admv1.Update),
 		rule("apps", "deployments", admv1.Create, admv1.Update),
 		rule("", "services", admv1.Create, admv1.Update),
 	}}

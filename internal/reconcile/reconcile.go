@@ -7,6 +7,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"strconv"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,7 +24,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	appslisters "k8s.io/client-go/listers/apps/v1"
-	batchlisters "k8s.io/client-go/listers/batch/v1"
+	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/fault"
@@ -69,7 +69,7 @@ type Reconciler struct {
 	cfg     Config
 	store   *store.Store
 	kube    kubernetes.Interface
-	jobs    batchlisters.JobLister
+	pods    corelisters.PodLister
 	deploys appslisters.DeploymentLister
 	synced  []cache.InformerSynced
 
@@ -83,16 +83,16 @@ func New(s *store.Store, kube kubernetes.Interface, cfg Config) (*Reconciler, in
 	f := informers.NewSharedInformerFactoryWithOptions(kube, 10*time.Minute,
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.LabelSelector = fence.LabelManaged + "=true" }))
 	r := &Reconciler{cfg: cfg, store: s, kube: kube, wakes: map[int]chan struct{}{}}
-	ji := f.Batch().V1().Jobs()
+	pi := f.Core().V1().Pods()
 	di := f.Apps().V1().Deployments()
-	r.jobs, r.deploys = ji.Lister(), di.Lister()
-	r.synced = []cache.InformerSynced{ji.Informer().HasSynced, di.Informer().HasSynced}
+	r.pods, r.deploys = pi.Lister(), di.Lister()
+	r.synced = []cache.InformerSynced{pi.Informer().HasSynced, di.Informer().HasSynced}
 	h := cache.ResourceEventHandlerFuncs{
 		AddFunc:    r.wakeFor,
 		UpdateFunc: func(_, o any) { r.wakeFor(o) },
 		DeleteFunc: r.wakeFor,
 	}
-	ji.Informer().AddEventHandler(h)
+	pi.Informer().AddEventHandler(h)
 	di.Informer().AddEventHandler(h)
 	return r, f
 }
@@ -226,23 +226,18 @@ func (r *Reconciler) observe(j store.Job) observed {
 	var o observed
 	switch j.Spec.Kind {
 	case spec.Training:
-		job, err := r.jobs.Jobs(j.Namespace).Get(name)
+		p, err := r.pods.Pods(j.Namespace).Get(name)
 		if err != nil {
 			return o
 		}
-		meta = job
-		for _, c := range job.Status.Conditions {
-			if c.Status != corev1.ConditionTrue {
-				continue
-			}
-			switch c.Type {
-			case batchv1.JobComplete:
-				o.done = true
-			case batchv1.JobFailed:
-				o.failed = "job failed: " + c.Reason
-			}
+		meta = p
+		switch p.Status.Phase {
+		case corev1.PodSucceeded:
+			o.done = true
+		case corev1.PodFailed:
+			o.failed = "pod failed: " + podFailure(p)
 		}
-		o.started = job.Status.Ready != nil && *job.Status.Ready > 0 || job.Status.Succeeded > 0
+		o.started = p.Status.Phase == corev1.PodRunning || p.Status.Phase == corev1.PodSucceeded
 	case spec.Inference:
 		d, err := r.deploys.Deployments(j.Namespace).Get(name)
 		if err != nil {
@@ -263,6 +258,20 @@ func (r *Reconciler) observe(j store.Job) observed {
 	o.exists = true
 	o.fence, _ = strconv.ParseInt(meta.GetAnnotations()[fence.AnnFence], 10, 64)
 	return o
+}
+
+// podFailure names why a pod failed: eviction and similar reasons are on the
+// pod, a non-zero exit is on its container.
+func podFailure(p *corev1.Pod) string {
+	if p.Status.Reason != "" {
+		return p.Status.Reason
+	}
+	for _, c := range p.Status.ContainerStatuses {
+		if t := c.State.Terminated; t != nil {
+			return fmt.Sprintf("%s, exit code %d", t.Reason, t.ExitCode)
+		}
+	}
+	return "unknown"
 }
 
 // Sync runs one pass over the shard: create what admission promised, record
@@ -361,7 +370,7 @@ func (r *Reconciler) create(ctx context.Context, j store.Job, auth store.Authori
 	var err error
 	switch j.Spec.Kind {
 	case spec.Training:
-		_, err = r.kube.BatchV1().Jobs(j.Namespace).Create(wctx, trainingJob(j, f, r.cfg.Placement), metav1.CreateOptions{})
+		_, err = r.kube.CoreV1().Pods(j.Namespace).Create(wctx, trainingPod(j, f, r.cfg.Placement), metav1.CreateOptions{})
 	case spec.Inference:
 		d, svc := inference(j, f, r.cfg.Placement)
 		_, err = r.kube.AppsV1().Deployments(j.Namespace).Create(wctx, d, metav1.CreateOptions{})
@@ -390,7 +399,10 @@ func (r *Reconciler) create(ctx context.Context, j store.Job, auth store.Authori
 			telemetry.FenceRejects.WithLabelValues("kubernetes").Inc()
 			return errFenced
 		}
-		// Quota or validation: this attempt can never be created as is.
+		if isTransient(err) {
+			return err
+		}
+		// Validation or policy: this attempt can never be created as is.
 		return r.move(ctx, auth, j, lifecycle.AttemptFailed, "create refused: "+err.Error())
 	}
 	return err
@@ -408,6 +420,19 @@ func isFenceDenial(err error) bool {
 		return false
 	}
 	return strings.Contains(st.Status().Message, "stale fence")
+}
+
+// isTransient reports a refusal that clears by itself: quota still held by a
+// previous attempt's pod that is shutting down, or a namespace so new that
+// its default service account does not exist yet. The next pass retries, and
+// the start timeout bounds how long that can go on.
+func isTransient(err error) bool {
+	var st apierrors.APIStatus
+	if !errors.As(err, &st) {
+		return false
+	}
+	m := st.Status().Message
+	return strings.Contains(m, "exceeded quota") || strings.Contains(m, "service account")
 }
 
 // adopt rewrites an existing object's fence annotation to this holder's
@@ -430,7 +455,7 @@ func (r *Reconciler) adopt(ctx context.Context, j store.Job, auth store.Authorit
 	var err error
 	switch j.Spec.Kind {
 	case spec.Training:
-		_, err = r.kube.BatchV1().Jobs(j.Namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+		_, err = r.kube.CoreV1().Pods(j.Namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
 	case spec.Inference:
 		_, err = r.kube.AppsV1().Deployments(j.Namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
 		if err == nil {
@@ -445,22 +470,23 @@ func (r *Reconciler) adopt(ctx context.Context, j store.Job, auth store.Authorit
 }
 
 // collect deletes workloads in the shard that no live attempt owns: those of
-// cancelled or failed jobs, and those of attempts a retry superseded. A
-// finished training job is left for its TTL so its logs stay readable.
-// Objects that match no job at all are left alone and counted: deleting
+// finished jobs, and those of attempts a retry superseded. Finished training
+// pods go too, once their outcome is in the ledger; left alone, thousands of
+// them would sit in the scheduler's and kubelets' working set until the
+// cluster's own garbage collection got to them. Objects that match no job at all are left alone and counted: deleting
 // something this controller cannot account for is not its call.
 func (r *Reconciler) collect(ctx context.Context, shard int, live map[string]bool) error {
 	sel := labels.SelectorFromSet(labels.Set{fence.LabelShard: strconv.Itoa(shard)})
-	jobs, _ := r.jobs.List(sel)
+	pods, _ := r.pods.List(sel)
 	deps, _ := r.deploys.List(sel)
 	type obj struct {
 		ns, name, jobID string
 		training        bool
 	}
 	var stray []obj
-	for _, j := range jobs {
-		if !live[j.Namespace+"/"+j.Name] && j.DeletionTimestamp == nil {
-			stray = append(stray, obj{j.Namespace, j.Name, j.Labels[fence.LabelJob], true})
+	for _, p := range pods {
+		if !live[p.Namespace+"/"+p.Name] && p.DeletionTimestamp == nil {
+			stray = append(stray, obj{p.Namespace, p.Name, p.Labels[fence.LabelJob], true})
 		}
 	}
 	for _, d := range deps {
@@ -485,17 +511,15 @@ func (r *Reconciler) collect(ctx context.Context, shard int, live map[string]boo
 	}
 	bg := metav1.DeletePropagationBackground
 	for _, o := range stray {
-		j, ok := byID[o.jobID]
-		if !ok || (o.training && j.State == lifecycle.Succeeded && o.name == ObjectName(j)) {
+		if _, ok := byID[o.jobID]; !ok {
 			continue
 		}
 		// Live jobs reach here only when the object belongs to an older
-		// attempt, and every terminal job's objects go except a successful
-		// training run's own.
+		// attempt; every terminal job's objects go.
 		opts := metav1.DeleteOptions{PropagationPolicy: &bg}
 		var err error
 		if o.training {
-			err = r.kube.BatchV1().Jobs(o.ns).Delete(ctx, o.name, opts)
+			err = r.kube.CoreV1().Pods(o.ns).Delete(ctx, o.name, opts)
 		} else {
 			err = r.kube.AppsV1().Deployments(o.ns).Delete(ctx, o.name, opts)
 			if err == nil || apierrors.IsNotFound(err) {

@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -34,6 +35,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	atlasv1 "github.com/rajeev-chaurasia/atlas-control-plane/gen/atlas/v1"
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/audit"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/run"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/store"
 )
@@ -106,6 +108,7 @@ func main() {
 	flag.Float64Var(&c.InferenceFrac, "inference", 0.05, "fraction of jobs that are inference services, cancelled after their run time")
 	flag.StringVar(&c.Label, "label", "", "free-form run label recorded in run.json")
 	serve := flag.String("serve", "", "after the run, serve the output directory here until /done is requested")
+	record := flag.Bool("record", false, "record every object Atlas writes, for the ownership audit, into objects.jsonl.gz")
 	flag.Parse()
 	c.DurationS, c.RunForMinS, c.RunForMaxS, c.KillEveryS = c.Duration.Seconds(), c.RunForMin.Seconds(), c.RunForMax.Seconds(), c.KillEvery.Seconds()
 	c.Transports, c.Version = []string{"http", "grpc"}, run.Version
@@ -135,6 +138,29 @@ func main() {
 		g.zipf = rand.NewZipf(g.rng, c.ZipfS, 1, uint64(len(ts)-1))
 	}
 
+	// The recorder starts before the first submission, so it sees every
+	// object from its creation, including pods deleted once they finish.
+	stopRecording := func() error { return nil }
+	if *record {
+		f, err := os.Create(filepath.Join(*out, "objects.jsonl.gz"))
+		check(err)
+		zw := gzip.NewWriter(f)
+		cfg, err := rest.InClusterConfig()
+		check(err)
+		cfg.QPS, cfg.Burst = 50, 100
+		stop, err := audit.Record(ctx, kubernetes.NewForConfigOrDie(cfg), zw)
+		check(err)
+		stopRecording = func() error {
+			if err := stop(); err != nil {
+				return err
+			}
+			if err := zw.Close(); err != nil {
+				return err
+			}
+			return f.Close()
+		}
+	}
+
 	c.Started = time.Now().UTC()
 	tctx, stopTimeline := context.WithCancel(context.Background())
 	var twg sync.WaitGroup
@@ -157,6 +183,7 @@ func main() {
 	c.Finished = time.Now().UTC()
 	stopTimeline()
 	twg.Wait()
+	check(stopRecording())
 	b, _ := json.MarshalIndent(c, "", "  ")
 	check(os.WriteFile(filepath.Join(*out, "run.json"), append(b, '\n'), 0o644))
 	slog.Info("load done", "requests", len(results), "all_terminal", c.AllTerminal)

@@ -1,12 +1,15 @@
 // Command atlas-audit checks ownership across the cluster and the ledger and
 // prints a JSON report. It exits 1 when any violation is found, so a run can
-// gate on it.
+// gate on it. Given -recording, the gzipped output of a recorder that ran for
+// the whole run, it also judges objects that were deleted before the end.
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"k8s.io/client-go/kubernetes"
@@ -22,6 +25,7 @@ func main() {
 	db := flag.String("db", run.Env("ATLAS_DATABASE_URL", "postgres:///atlas?sslmode=disable"), "Postgres URL")
 	kubeconfig := flag.String("kubeconfig", os.Getenv("KUBECONFIG"), "kubeconfig; in-cluster when empty")
 	out := flag.String("out", "", "also write the report here")
+	recording := flag.String("recording", "", "gzipped object recording from atlas-load -record")
 	flag.Parse()
 	ctx, cancel := run.Context()
 	defer cancel()
@@ -40,7 +44,16 @@ func main() {
 	kube, err := kubernetes.NewForConfig(cfg)
 	check(err)
 
-	rep, err := audit.Run(ctx, pool, kube)
+	var rec io.Reader
+	if *recording != "" {
+		f, err := os.Open(*recording)
+		check(err)
+		defer f.Close()
+		zr, err := gzip.NewReader(f)
+		check(err)
+		rec = zr
+	}
+	rep, err := audit.Run(ctx, pool, kube, rec)
 	check(err)
 	b, _ := json.MarshalIndent(rep, "", "  ")
 	fmt.Println(string(b))

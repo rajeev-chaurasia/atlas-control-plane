@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -93,21 +92,17 @@ func podSpec(j store.Job, restart corev1.RestartPolicy, place Placement) corev1.
 	}
 }
 
-func trainingJob(j store.Job, f int64, place Placement) *batchv1.Job {
-	zero := int32(0)
-	ttl := int32(3600)
+// trainingPod is a bare Pod rather than a Job. Retries belong to Atlas, so a
+// Job would add nothing but a second controller between admission and the
+// scheduler, and at scale that controller was the slowest step: with
+// thousands of Jobs in the cluster it took minutes to create each pod.
+func trainingPod(j store.Job, f int64, place Placement) *corev1.Pod {
 	tpl := podSpec(j, corev1.RestartPolicyNever, place)
-	return &batchv1.Job{
-		ObjectMeta: meta(j, f),
-		Spec: batchv1.JobSpec{
-			// Retries belong to Atlas, which counts them against the job's
-			// attempts and re-admits through the queue. A Kubernetes-level
-			// retry would hold the GPU outside that accounting.
-			BackoffLimit:            &zero,
-			TTLSecondsAfterFinished: &ttl,
-			Template:                tpl,
-		},
+	m := meta(j, f)
+	for k, v := range tpl.Annotations {
+		m.Annotations[k] = v
 	}
+	return &corev1.Pod{ObjectMeta: m, Spec: tpl.Spec}
 }
 
 func inference(j store.Job, f int64, place Placement) (*appsv1.Deployment, *corev1.Service) {

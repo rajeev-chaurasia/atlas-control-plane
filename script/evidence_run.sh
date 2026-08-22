@@ -27,6 +27,24 @@ kind: RoleBinding
 metadata: {name: atlas-load, namespace: atlas-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: atlas-load}
 subjects: [{kind: ServiceAccount, name: atlas-load, namespace: atlas-system}]
+---
+# The object recorder watches every Atlas-written object in every namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: atlas-load-record}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: atlas-load-record}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: atlas-load-record}
+subjects: [{kind: ServiceAccount, name: atlas-load, namespace: atlas-system}]
 YAML
 
 ARGS=$(printf '"%s",' "$@")
@@ -47,7 +65,7 @@ spec:
         - name: load
           image: $IMAGE
           command: [/usr/local/bin/atlas-load]
-          args: [${ARGS}"-label=$NAME", "-out=/out", "-serve=:8088"]
+          args: [${ARGS}"-label=$NAME", "-out=/out", "-serve=:8088", "-record"]
           env:
             - name: ATLAS_DATABASE_URL
               valueFrom: {secretKeyRef: {name: atlas-pg-app, key: uri}}
@@ -79,7 +97,7 @@ kubectl -n atlas-system port-forward "pod/$POD" 18088:8088 >/dev/null 2>&1 &
 PF=$!
 trap 'kill $PF 2>/dev/null || true' EXIT
 sleep 3
-for f in run.json requests.csv timeline.csv kills.csv; do
+for f in run.json requests.csv timeline.csv kills.csv objects.jsonl.gz; do
   curl -sf "http://127.0.0.1:18088/files/$f" -o "$OUT/$f" || rm -f "$OUT/$f"
 done
 curl -sf http://127.0.0.1:18088/done >/dev/null || true
@@ -91,7 +109,7 @@ kubectl -n atlas-system port-forward svc/atlas-pg-rw 15432:5432 >/dev/null 2>&1 
 PF=$!
 sleep 3
 go run ./cmd/atlas-audit -db "postgres://atlas:$PW@127.0.0.1:15432/atlas?sslmode=require" \
-  -kubeconfig "${KUBECONFIG:-$HOME/.kube/config}" -out "$OUT/audit.json" > /dev/null || true
+  -kubeconfig "${KUBECONFIG:-$HOME/.kube/config}" -recording "$OUT/objects.jsonl.gz" -out "$OUT/audit.json" > /dev/null || true
 kill $PF 2>/dev/null || true
-python3 -c "import json;a=json.load(open('$OUT/audit.json'));print('audit:',a['jobs'],'jobs',a['objects'],'objects',a['total_violations'],'violations')"
+python3 -c "import json;a=json.load(open('$OUT/audit.json'));print('audit:',a['jobs'],'jobs',a['objects'],'objects',a['recorded_events'],'recorded events',a['recording_gaps'],'gaps',a['total_violations'],'violations')"
 ls -la "$OUT"

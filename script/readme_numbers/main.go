@@ -43,9 +43,13 @@ type summary struct {
 	} `json:"timeline"`
 	ControllerKills int `json:"controller_kills"`
 	Audit           *struct {
-		Jobs    int `json:"jobs"`
-		Objects int `json:"objects"`
-		Total   int `json:"total_violations"`
+		Jobs      int `json:"jobs"`
+		Objects   int `json:"objects"`
+		Total     int `json:"total_violations"`
+		Recording *struct {
+			Events int `json:"events"`
+			Gaps   int `json:"gaps"`
+		} `json:"recording"`
 	} `json:"audit"`
 	Chaos *struct {
 		Injections int `json:"injections"`
@@ -113,7 +117,11 @@ func row(s summary) string {
 		what = append(what, fmt.Sprintf("%d controller pods killed during the run", s.ControllerKills))
 	}
 	if s.Audit != nil {
-		result = append(result, fmt.Sprintf("audit of %d jobs and %d objects: **%d ownership violations**", s.Audit.Jobs, s.Audit.Objects, s.Audit.Total))
+		objects := fmt.Sprintf("%d objects", s.Audit.Objects)
+		if rec := s.Audit.Recording; rec != nil {
+			objects = fmt.Sprintf("%d objects recorded from creation (%d watch events, %d gaps)", s.Audit.Objects, rec.Events, rec.Gaps)
+		}
+		result = append(result, fmt.Sprintf("audit of %d jobs and %s: **%d ownership violations**", s.Audit.Jobs, objects, s.Audit.Total))
 	}
 	if s.Chaos != nil {
 		what = append(what, fmt.Sprintf("%d injected failures", s.Chaos.Injections))

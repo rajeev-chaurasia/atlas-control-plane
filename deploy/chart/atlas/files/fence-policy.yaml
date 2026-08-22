@@ -11,14 +11,14 @@ spec:
   matchConstraints:
     resourceRules:
     - apiGroups:
-      - batch
+      - ""
       apiVersions:
       - v1
       operations:
       - CREATE
       - UPDATE
       resources:
-      - jobs
+      - pods
     - apiGroups:
       - apps
       apiVersions:
@@ -60,14 +60,14 @@ spec:
   matchConstraints:
     resourceRules:
     - apiGroups:
-      - batch
+      - ""
       apiVersions:
       - v1
       operations:
       - CREATE
       - UPDATE
       resources:
-      - jobs
+      - pods
     - apiGroups:
       - apps
       apiVersions:

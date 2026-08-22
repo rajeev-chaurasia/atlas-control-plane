@@ -1,12 +1,15 @@
 // Package audit checks ownership after the fact, from the two records that
-// matter: the objects actually in the cluster, and the ledger in Postgres. It
+// matter: the objects Atlas wrote to the cluster, recorded as they were
+// written and listed at the end, and the ledger in Postgres. It
 // shares no code with the reconciler's write path, so a bug there cannot hide
 // itself here.
 package audit
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"time"
@@ -26,7 +29,7 @@ const (
 	Unclaimed       Kind = "unclaimed_object"        // no attempt claim recorded before it was written
 	StaleFence      Kind = "stale_fence_object"      // its fence is older than the newest claim for it
 	UnrecordedFence Kind = "unrecorded_fence_object" // its fence is newer than any claim recorded
-	DuplicateLive   Kind = "duplicate_live_attempt"  // more than one unfinished workload for one job
+	DuplicateLive   Kind = "duplicate_live_attempt"  // more than one unfinished workload for one job at once
 	LedgerBroken    Kind = "ledger_chain_broken"     // a transition does not start where the last ended
 	TerminalTwice   Kind = "terminal_twice"          // more than one terminal transition for a job
 	QuotaExceeded   Kind = "tenant_gpu_quota_exceeded"
@@ -42,15 +45,21 @@ type Finding struct {
 }
 
 type Report struct {
-	At          time.Time      `json:"at"`
-	Objects     int            `json:"objects"`
-	Jobs        int            `json:"jobs"`
-	Tenants     int            `json:"tenants"`
-	Transitions int            `json:"transitions"`
-	Counts      map[Kind]int   `json:"violations"`
-	Total       int            `json:"total_violations"`
-	States      map[string]int `json:"jobs_by_state"`
-	Findings    []Finding      `json:"findings"`
+	At          time.Time `json:"at"`
+	Objects     int       `json:"objects"`
+	Jobs        int       `json:"jobs"`
+	Tenants     int       `json:"tenants"`
+	Transitions int       `json:"transitions"`
+	// Recorded is set when the objects came from a recording of the whole
+	// run as well as a final listing. Gaps count watches that restarted from
+	// a fresh listing, during which an object could have come and gone unseen.
+	Recorded       bool           `json:"recorded"`
+	RecordedEvents int            `json:"recorded_events"`
+	RecordingGaps  int            `json:"recording_gaps"`
+	Counts         map[Kind]int   `json:"violations"`
+	Total          int            `json:"total_violations"`
+	States         map[string]int `json:"jobs_by_state"`
+	Findings       []Finding      `json:"findings"`
 }
 
 func (r *Report) add(k Kind, format string, a ...any) {
@@ -61,23 +70,35 @@ func (r *Report) add(k Kind, format string, a ...any) {
 	}
 }
 
-type object struct {
-	kind, ns, name, job, tenant string
-	attempt                     int
-	fence                       int64
-	finished, deleting          bool
-}
-
-func Run(ctx context.Context, pool *pgxpool.Pool, kube kubernetes.Interface) (*Report, error) {
+// Run audits the cluster and the ledger. recording, when not nil, is the
+// output of Record over the run; each object is then judged by the last
+// version of it the recording or the final listing saw, and no job may have
+// had two unfinished workloads at any moment of the recording.
+func Run(ctx context.Context, pool *pgxpool.Pool, kube kubernetes.Interface, recording io.Reader) (*Report, error) {
 	r := &Report{At: time.Now().UTC(), Counts: map[Kind]int{}, States: map[string]int{}}
 	for _, k := range AllKinds {
 		r.Counts[k] = 0
 	}
-	objs, err := listObjects(ctx, kube)
+	latest := map[string]Event{}
+	dup := map[string]bool{}
+	if recording != nil {
+		if err := replay(recording, r, latest, dup); err != nil {
+			return nil, err
+		}
+	}
+	listed, err := listObjects(ctx, kube)
 	if err != nil {
 		return nil, err
 	}
-	r.Objects = len(objs)
+	for _, o := range listed {
+		latest[o.UID] = o
+	}
+	uids := make([]string, 0, len(latest))
+	for u := range latest {
+		uids = append(uids, u)
+	}
+	sort.Strings(uids)
+	r.Objects = len(uids)
 
 	type jobRow struct {
 		tenant, ns, state string
@@ -122,32 +143,35 @@ func Run(ctx context.Context, pool *pgxpool.Pool, kube kubernetes.Interface) (*R
 	}
 	rows.Close()
 
-	live := map[string][]string{}
-	for _, o := range objs {
-		j, ok := jobs[o.job]
+	for _, u := range uids {
+		o := latest[u]
+		j, ok := jobs[o.Job]
 		if !ok {
-			r.add(Orphan, "%s %s/%s names job %q", o.kind, o.ns, o.name, o.job)
+			r.add(Orphan, "%s %s/%s names job %q", o.Kind, o.NS, o.Name, o.Job)
 			continue
 		}
-		if o.ns != j.ns || o.tenant != j.tenant {
-			r.add(CrossTenant, "%s %s/%s belongs to tenant %s in %s", o.kind, o.ns, o.name, j.tenant, j.ns)
+		if o.NS != j.ns || o.Tenant != j.tenant {
+			r.add(CrossTenant, "%s %s/%s belongs to tenant %s in %s", o.Kind, o.NS, o.Name, j.tenant, j.ns)
 		}
-		c, ok := claims[o.job+"/"+strconv.Itoa(o.attempt)]
+		c, ok := claims[o.Job+"/"+strconv.Itoa(o.Attempt)]
 		switch {
-		case !ok || c.name != o.name:
-			r.add(Unclaimed, "%s %s/%s attempt %d has no claim", o.kind, o.ns, o.name, o.attempt)
-		case o.fence < c.fence:
-			r.add(StaleFence, "%s %s/%s fence %d, claim %d", o.kind, o.ns, o.name, o.fence, c.fence)
-		case o.fence > c.fence:
-			r.add(UnrecordedFence, "%s %s/%s fence %d, claim %d", o.kind, o.ns, o.name, o.fence, c.fence)
+		case !ok || c.name != o.Name:
+			r.add(Unclaimed, "%s %s/%s attempt %d has no claim", o.Kind, o.NS, o.Name, o.Attempt)
+		case o.Fence < c.fence:
+			r.add(StaleFence, "%s %s/%s fence %d, claim %d", o.Kind, o.NS, o.Name, o.Fence, c.fence)
+		case o.Fence > c.fence:
+			r.add(UnrecordedFence, "%s %s/%s fence %d, claim %d", o.Kind, o.NS, o.Name, o.Fence, c.fence)
 		}
-		// A Service travels with its Deployment; count workloads only.
-		if o.kind != "Service" && !o.finished && !o.deleting {
-			live[o.job] = append(live[o.job], o.name)
+	}
+	// The final listing on its own, for a run audited without a recording.
+	live := map[string][]string{}
+	for _, o := range listed {
+		if o.Kind != "Service" && !o.Finished && !o.Deleting {
+			live[o.Job] = append(live[o.Job], o.Name)
 		}
 	}
 	for job, names := range live {
-		if len(names) > 1 {
+		if len(names) > 1 && !dup[job] {
 			sort.Strings(names)
 			r.add(DuplicateLive, "job %s has %d unfinished workloads: %v", job, len(names), names)
 		}
@@ -165,41 +189,77 @@ func Run(ctx context.Context, pool *pgxpool.Pool, kube kubernetes.Interface) (*R
 	return r, nil
 }
 
-func listObjects(ctx context.Context, kube kubernetes.Interface) ([]object, error) {
-	opts := metav1.ListOptions{LabelSelector: "atlas.dev/managed=true"}
-	var out []object
-	conv := func(kind string, m metav1.ObjectMeta, finished bool) object {
-		a, _ := strconv.Atoi(m.Labels["atlas.dev/attempt"])
-		f, _ := strconv.ParseInt(m.Annotations["atlas.dev/fence"], 10, 64)
-		return object{kind: kind, ns: m.Namespace, name: m.Name, job: m.Labels["atlas.dev/job"], tenant: m.Labels["atlas.dev/tenant"],
-			attempt: a, fence: f, finished: finished, deleting: m.DeletionTimestamp != nil}
+// replay reads a recording into the last version of each object, and flags
+// any job that had two unfinished workloads at the same moment.
+func replay(recording io.Reader, r *Report, latest map[string]Event, dup map[string]bool) error {
+	r.Recorded = true
+	live := map[string]map[string]string{}
+	dec := json.NewDecoder(recording)
+	for {
+		var e Event
+		if err := dec.Decode(&e); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("recording: %w", err)
+		}
+		r.RecordedEvents++
+		if e.Type == "gap" {
+			r.RecordingGaps++
+			continue
+		}
+		latest[e.UID] = e
+		// A Service travels with its Deployment; count workloads only.
+		if e.Kind == "Service" {
+			continue
+		}
+		if live[e.Job] == nil {
+			live[e.Job] = map[string]string{}
+		}
+		if e.Type != "delete" && !e.Finished && !e.Deleting {
+			live[e.Job][e.UID] = e.Name
+		} else {
+			delete(live[e.Job], e.UID)
+		}
+		if len(live[e.Job]) > 1 && !dup[e.Job] {
+			dup[e.Job] = true
+			var names []string
+			for _, n := range live[e.Job] {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			r.add(DuplicateLive, "job %s had %d unfinished workloads at once: %v", e.Job, len(names), names)
+		}
 	}
-	jobs, err := kube.BatchV1().Jobs("").List(ctx, opts)
+}
+
+func listObjects(ctx context.Context, kube kubernetes.Interface) ([]Event, error) {
+	opts := metav1.ListOptions{LabelSelector: "atlas.dev/managed=true"}
+	var out []Event
+	keep := func(kind string, o any) {
+		if e, ok := toEvent(kind, o); ok {
+			out = append(out, e)
+		}
+	}
+	pods, err := kube.CoreV1().Pods("").List(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	for _, j := range jobs.Items {
-		fin := false
-		for _, c := range j.Status.Conditions {
-			if (c.Type == "Complete" || c.Type == "Failed") && c.Status == "True" {
-				fin = true
-			}
-		}
-		out = append(out, conv("Job", j.ObjectMeta, fin))
+	for i := range pods.Items {
+		keep("Pod", &pods.Items[i])
 	}
 	deps, err := kube.AppsV1().Deployments("").List(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range deps.Items {
-		out = append(out, conv("Deployment", d.ObjectMeta, false))
+	for i := range deps.Items {
+		keep("Deployment", &deps.Items[i])
 	}
 	svcs, err := kube.CoreV1().Services("").List(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range svcs.Items {
-		out = append(out, conv("Service", s.ObjectMeta, false))
+	for i := range svcs.Items {
+		keep("Service", &svcs.Items[i])
 	}
 	return out, nil
 }

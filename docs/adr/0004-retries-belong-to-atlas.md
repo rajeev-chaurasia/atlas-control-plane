@@ -2,7 +2,9 @@
 
 ## Decision
 
-Training Jobs are created with `backoffLimit: 0`. A failed pod fails its Job,
+Kubernetes never retries a training attempt. Attempts were first Jobs with
+`backoffLimit: 0` and are now bare pods with `restartPolicy: Never`
+([0006](0006-training-runs-as-a-bare-pod.md)). A failed pod fails the attempt,
 and Atlas records the attempt as failed, requeues the job with a jittered
 exponential backoff, and later admits a new attempt under a new object name.
 

@@ -89,6 +89,14 @@ type Audit struct {
 	Total       int            `json:"total_violations"`
 	Violations  map[string]int `json:"violations"`
 	States      map[string]int `json:"jobs_by_state"`
+	Recording   *Recording     `json:"recording,omitempty"`
+}
+
+// Recording is present when the audit judged a recording of every object
+// written during the run, not only what was left at the end.
+type Recording struct {
+	Events int `json:"events"`
+	Gaps   int `json:"gaps"`
 }
 
 func main() {
@@ -225,11 +233,17 @@ func summarize(dir string) (*Summary, error) {
 			Total       int            `json:"total_violations"`
 			Violations  map[string]int `json:"violations"`
 			States      map[string]int `json:"jobs_by_state"`
+			Recorded    bool           `json:"recorded"`
+			Events      int            `json:"recorded_events"`
+			Gaps        int            `json:"recording_gaps"`
 		}
 		if err := json.Unmarshal(b, &a); err != nil {
 			return nil, fmt.Errorf("audit.json: %w", err)
 		}
 		s.Audit = &Audit{Jobs: a.Jobs, Objects: a.Objects, Transitions: a.Transitions, Total: a.Total, Violations: a.Violations, States: a.States}
+		if a.Recorded {
+			s.Audit.Recording = &Recording{Events: a.Events, Gaps: a.Gaps}
+		}
 	}
 	for _, f := range rawFiles(dir) {
 		s.Files = append(s.Files, filepath.Base(f))

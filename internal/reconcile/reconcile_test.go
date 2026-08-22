@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -9,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -31,8 +32,9 @@ var (
 )
 
 // TestMain starts a real kube-apiserver and etcd. There is no controller
-// manager, so nothing runs pods or updates Job status; tests write status
-// themselves where they need the cluster to report progress.
+// manager or kubelet, so nothing creates default service accounts or runs
+// pods; tests write pod status themselves where they need the cluster to
+// report progress.
 func TestMain(m *testing.M) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		if os.Getenv("ATLAS_REQUIRE_KUBE") != "" {
@@ -43,6 +45,9 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	env := &envtest.Environment{}
+	// Without a controller manager no namespace ever gets its default
+	// service account, which this admission plugin would wait for.
+	env.ControlPlane.GetAPIServer().Configure().Append("disable-admission-plugins", "ServiceAccount")
 	cfg, err := env.Start()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -57,6 +62,9 @@ func TestMain(m *testing.M) {
 
 	ctx := context.Background()
 	admin.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: fence.SystemNS}}, metav1.CreateOptions{})
+	for name, v := range map[string]int32{"atlas-high": 1000, "atlas-normal": 500, "atlas-low": 100} {
+		admin.SchedulingV1().PriorityClasses().Create(ctx, &schedulingv1.PriorityClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Value: v}, metav1.CreateOptions{})
+	}
 	if err := fence.Install(ctx, admin, fence.SystemNS); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -201,45 +209,51 @@ func TestAdmittedJobBecomesAFencedWorkloadAndFollowsItsStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := ObjectName(j)
-	k, err := admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, name, metav1.GetOptions{})
+	k, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, name, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if k.Annotations[fence.AnnFence] != strconv.FormatInt(auth.Fence, 10) || k.Labels[fence.LabelTenant] != r.tid {
 		t.Fatalf("object metadata: %+v", k.ObjectMeta)
 	}
-	if got := k.Spec.Template.Spec.Containers[0].Resources.Limits[GPUResource]; got.Value() != 1 {
+	if got := k.Spec.Containers[0].Resources.Limits[GPUResource]; got.Value() != 1 {
 		t.Fatalf("gpu limit %v", got)
 	}
 
-	ready := int32(1)
-	k.Status.Active = 1
-	k.Status.Ready = &ready
-	k.Status.StartTime = &metav1.Time{Time: time.Now()}
-	if _, err := admin.BatchV1().Jobs(j.Namespace).UpdateStatus(r.ctx, k, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	r.setPhase(j, corev1.PodRunning)
 	r.eventually("job observed running", func() bool {
 		rec.Sync(r.ctx, r.shard, auth)
 		return r.state(j.ID) == lifecycle.Running
 	})
-
-	k, _ = admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, name, metav1.GetOptions{})
-	now := metav1.Now()
-	k.Status.Conditions = append(k.Status.Conditions,
-		batchv1.JobCondition{Type: batchv1.JobSuccessCriteriaMet, Status: corev1.ConditionTrue, LastTransitionTime: now},
-		batchv1.JobCondition{Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: now})
-	k.Status.CompletionTime = &now
-	k.Status.Succeeded = 1
-	k.Status.Active = 0
-	k.Status.Ready = new(int32)
-	if _, err := admin.BatchV1().Jobs(j.Namespace).UpdateStatus(r.ctx, k, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	r.setPhase(j, corev1.PodSucceeded)
 	r.eventually("job observed succeeded", func() bool {
 		rec.Sync(r.ctx, r.shard, auth)
 		return r.state(j.ID) == lifecycle.Succeeded
 	})
+	// Once the outcome is recorded the pod is removed, so finished work does
+	// not pile up in the cluster.
+	r.eventually("finished pod deleted", func() bool {
+		rec.Sync(r.ctx, r.shard, auth)
+		_, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, name, metav1.GetOptions{})
+		return apierrors.IsNotFound(err)
+	})
+}
+
+// setPhase stands in for the kubelet, which envtest does not run.
+func (r *rig) setPhase(j store.Job, phase corev1.PodPhase) {
+	r.t.Helper()
+	p, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	p.Status.Phase = phase
+	if phase == corev1.PodFailed {
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "main", State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error"}}}}
+	}
+	if _, err := admin.CoreV1().Pods(j.Namespace).UpdateStatus(r.ctx, p, metav1.UpdateOptions{}); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 // The point of the cluster-side fence: a controller that lost its shard but
@@ -256,7 +270,7 @@ func TestAPIServerRefusesAStaleFence(t *testing.T) {
 		t.Fatalf("fence did not rise: %d then %d", old.Fence, cur.Fence)
 	}
 
-	_, err := controller.BatchV1().Jobs(j.Namespace).Create(r.ctx, trainingJob(j, old.Fence, Placement{}), metav1.CreateOptions{})
+	_, err := controller.CoreV1().Pods(j.Namespace).Create(r.ctx, trainingPod(j, old.Fence, Placement{}), metav1.CreateOptions{})
 	if err == nil || !isFenceDenial(err) {
 		t.Fatalf("stale write was not refused by the API server: %v", err)
 	}
@@ -264,14 +278,14 @@ func TestAPIServerRefusesAStaleFence(t *testing.T) {
 	if err := rec.Sync(r.ctx, r.shard, old); err != errFenced {
 		t.Fatalf("stale sync: %v", err)
 	}
-	if _, err := admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("a stale holder's object exists: %v", err)
 	}
 	// The current holder writes fine.
 	if err := rec.Sync(r.ctx, r.shard, cur); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{}); err != nil {
+	if _, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -289,7 +303,7 @@ func TestNewHolderAdoptsTheOldHoldersObject(t *testing.T) {
 	cur := r.take("b", time.Minute)
 	r.eventually("object adopted under the new fence", func() bool {
 		rec.Sync(r.ctx, r.shard, cur)
-		k, err := admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
+		k, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
 		return err == nil && k.Annotations[fence.AnnFence] == strconv.FormatInt(cur.Fence, 10)
 	})
 	var n int
@@ -306,19 +320,7 @@ func TestFailedAttemptIsRetriedAndItsObjectRemoved(t *testing.T) {
 	rec.ensureTenants(r.ctx, r.shard)
 	j := r.admitted("k1")
 	rec.Sync(r.ctx, r.shard, auth)
-	k, err := admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := metav1.Now()
-	k.Status.StartTime = &now
-	k.Status.Conditions = append(k.Status.Conditions,
-		batchv1.JobCondition{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded", LastTransitionTime: now},
-		batchv1.JobCondition{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded", LastTransitionTime: now})
-	k.Status.Failed = 1
-	if _, err := admin.BatchV1().Jobs(j.Namespace).UpdateStatus(r.ctx, k, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	r.setPhase(j, corev1.PodFailed)
 	r.eventually("attempt requeued", func() bool {
 		rec.Sync(r.ctx, r.shard, auth)
 		got, _ := r.store.Job(r.ctx, j.ID)
@@ -326,7 +328,7 @@ func TestFailedAttemptIsRetriedAndItsObjectRemoved(t *testing.T) {
 	})
 	r.eventually("old attempt's object deleted", func() bool {
 		rec.Sync(r.ctx, r.shard, auth)
-		_, err := admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
+		_, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
 		return apierrors.IsNotFound(err)
 	})
 }
@@ -338,14 +340,14 @@ func TestOwnershipPolicies(t *testing.T) {
 	rec.ensureTenants(r.ctx, r.shard)
 	j := r.admitted("k1")
 
-	wrongNS := trainingJob(j, auth.Fence, Placement{})
+	wrongNS := trainingPod(j, auth.Fence, Placement{})
 	wrongNS.Namespace = fence.SystemNS
-	if _, err := controller.BatchV1().Jobs(fence.SystemNS).Create(r.ctx, wrongNS, metav1.CreateOptions{}); err == nil {
+	if _, err := controller.CoreV1().Pods(fence.SystemNS).Create(r.ctx, wrongNS, metav1.CreateOptions{}); err == nil {
 		t.Error("controller wrote a tenant workload outside the tenant's namespace")
 	}
-	noShard := trainingJob(j, auth.Fence, Placement{})
+	noShard := trainingPod(j, auth.Fence, Placement{})
 	delete(noShard.Labels, fence.LabelShard)
-	if _, err := controller.BatchV1().Jobs(j.Namespace).Create(r.ctx, noShard, metav1.CreateOptions{}); err == nil {
+	if _, err := controller.CoreV1().Pods(j.Namespace).Create(r.ctx, noShard, metav1.CreateOptions{}); err == nil {
 		t.Error("controller wrote an object with no shard label, which no fence binding would check")
 	}
 
@@ -372,7 +374,24 @@ func TestTenantAddedAfterTheShardWasWonStillGetsItsNamespace(t *testing.T) {
 	j := r.admitted("k1")
 	r.eventually("namespace created and workload written without a new lease", func() bool {
 		rec.Sync(r.ctx, r.shard, auth)
-		_, err := admin.BatchV1().Jobs(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
+		_, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
 		return err == nil
 	})
+}
+
+// A pod refused for quota still held by a terminating pod, or for a service
+// account the namespace has not got yet, must be retried rather than burn an
+// attempt; a policy refusal must not be retried.
+func TestOnlyTransientRefusalsAreRetried(t *testing.T) {
+	gr := corev1.Resource("pods")
+	cases := map[string]bool{
+		`exceeded quota: atlas-gpu, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=4, limited: requests.nvidia.com/gpu=4`: true,
+		`error looking up service account tenant-t1/default: serviceaccount "default" not found`:                                               true,
+		`ValidatingAdmissionPolicy 'atlas-ownership' denied request: atlas objects must live in their tenant's namespace`:                      false,
+	}
+	for msg, want := range cases {
+		if got := isTransient(apierrors.NewForbidden(gr, "p", errors.New(msg))); got != want {
+			t.Errorf("%q: transient %v, want %v", msg, got, want)
+		}
+	}
 }
