@@ -17,6 +17,11 @@ claims are weaker than they look, stated before they have to find it.
   seconds stale would judge that holder's first writes against the old fence,
   which only ever errs toward refusing the new holder, never toward admitting
   the old one.
+- **The superseded write check trusts etcd's ordering.** The audit orders a
+  write against its shard's fence raises by resourceVersion. Kubernetes calls
+  resourceVersion opaque; kube-apiserver on etcd, which GKE and kind both run,
+  takes it from one revision counter shared by every object, and the check
+  depends on that.
 - **The queue bound per tenant can be exceeded slightly.** The count and the
   insert happen in one statement under read committed, so concurrent submits
   for one tenant can each see room for one more. The overshoot is bounded by

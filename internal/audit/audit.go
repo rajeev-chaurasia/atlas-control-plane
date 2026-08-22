@@ -35,9 +35,14 @@ const (
 	QuotaExceeded   Kind = "tenant_gpu_quota_exceeded"
 	BudgetExceeded  Kind = "tenant_concurrency_exceeded"
 	StaleLeaseMove  Kind = "move_under_superseded_fence"
+	// Written under a fence lower than one its shard's fence ConfigMap had
+	// already been raised to: a write by a controller that had lost the
+	// shard. Judged from the recording alone, not from anything Atlas wrote
+	// to Postgres.
+	SupersededWrite Kind = "write_under_superseded_fence"
 )
 
-var AllKinds = []Kind{Orphan, CrossTenant, Unclaimed, StaleFence, UnrecordedFence, DuplicateLive, LedgerBroken, TerminalTwice, QuotaExceeded, BudgetExceeded, StaleLeaseMove}
+var AllKinds = []Kind{Orphan, CrossTenant, Unclaimed, StaleFence, UnrecordedFence, DuplicateLive, LedgerBroken, TerminalTwice, QuotaExceeded, BudgetExceeded, StaleLeaseMove, SupersededWrite}
 
 type Finding struct {
 	Kind   Kind   `json:"kind"`
@@ -189,16 +194,18 @@ func Run(ctx context.Context, pool *pgxpool.Pool, kube kubernetes.Interface, rec
 	return r, nil
 }
 
-// replay reads a recording into the last version of each object, and flags
-// any job that had two unfinished workloads at the same moment.
+// replay reads a recording into the last version of each object, flags any
+// job that had two unfinished workloads at the same moment, and flags any
+// object version the controller wrote under a fence its shard had already
+// moved past.
 func replay(recording io.Reader, r *Report, latest map[string]Event, dup map[string]bool) error {
 	r.Recorded = true
-	live := map[string]map[string]string{}
+	var events []Event
 	dec := json.NewDecoder(recording)
 	for {
 		var e Event
 		if err := dec.Decode(&e); err == io.EOF {
-			return nil
+			break
 		} else if err != nil {
 			return fmt.Errorf("recording: %w", err)
 		}
@@ -206,6 +213,51 @@ func replay(recording io.Reader, r *Report, latest map[string]Event, dup map[str
 		if e.Type == "gap" {
 			r.RecordingGaps++
 			continue
+		}
+		events = append(events, e)
+	}
+
+	// Every fence a shard was raised to, in etcd order, with the highest so
+	// far, so each write can be judged against the fence in force before it.
+	type raise struct {
+		rv  uint64
+		max int64
+	}
+	raises := map[string][]raise{}
+	for _, e := range events {
+		if e.Kind == "Fence" {
+			raises[e.Shard] = append(raises[e.Shard], raise{rv: e.RV, max: e.Fence})
+		}
+	}
+	for sh, rs := range raises {
+		sort.Slice(rs, func(i, j int) bool { return rs[i].rv < rs[j].rv })
+		for i := 1; i < len(rs); i++ {
+			rs[i].max = max(rs[i].max, rs[i-1].max)
+		}
+		raises[sh] = rs
+	}
+	inForce := func(shard string, rv uint64) int64 {
+		rs := raises[shard]
+		i := sort.Search(len(rs), func(i int) bool { return rs[i].rv >= rv })
+		if i == 0 {
+			return 0
+		}
+		return rs[i-1].max
+	}
+
+	live := map[string]map[string]string{}
+	superseded := map[string]bool{}
+	for _, e := range events {
+		if e.Kind == "Fence" {
+			continue
+		}
+		// Status updates by the kubelet keep the fence the controller wrote;
+		// only a create or a change of fence is a write by the controller.
+		prev, seen := latest[e.UID]
+		written := e.Type == "add" || (e.Type == "update" && seen && prev.Fence != e.Fence)
+		if f := inForce(e.Shard, e.RV); written && e.Fence < f && !superseded[e.UID] {
+			superseded[e.UID] = true
+			r.add(SupersededWrite, "%s %s/%s written with fence %d after shard %s was raised to %d", e.Kind, e.NS, e.Name, e.Fence, e.Shard, f)
 		}
 		latest[e.UID] = e
 		// A Service travels with its Deployment; count workloads only.
@@ -230,6 +282,7 @@ func replay(recording io.Reader, r *Report, latest map[string]Event, dup map[str
 			r.add(DuplicateLive, "job %s had %d unfinished workloads at once: %v", e.Job, len(names), names)
 		}
 	}
+	return nil
 }
 
 func listObjects(ctx context.Context, kube kubernetes.Interface) ([]Event, error) {

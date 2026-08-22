@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,10 +20,12 @@ import (
 	"k8s.io/client-go/tools/cache"
 )
 
-// Event is one version of one Atlas-written object, as the API server
-// reported it to a watch. Type "gap" marks a watch that had to start over
-// from a fresh listing, during which an object created and deleted again
-// could have gone unseen.
+// Event is one version of one Atlas-written object, or of one shard's fence
+// ConfigMap (kind "Fence"), as the API server reported it to a watch. Type
+// "gap" marks a watch that had to start over from a fresh listing, during
+// which an object created and deleted again could have gone unseen. RV is the
+// version's resourceVersion, which kube-apiserver takes from etcd's single
+// revision counter, so it orders versions of different objects too.
 type Event struct {
 	At       time.Time `json:"at"`
 	Type     string    `json:"type"`
@@ -32,6 +35,8 @@ type Event struct {
 	Name     string    `json:"name,omitempty"`
 	Job      string    `json:"job,omitempty"`
 	Tenant   string    `json:"tenant,omitempty"`
+	Shard    string    `json:"shard,omitempty"`
+	RV       uint64    `json:"rv,omitempty"`
 	Attempt  int       `json:"attempt,omitempty"`
 	Fence    int64     `json:"fence,omitempty"`
 	Finished bool      `json:"finished,omitempty"`
@@ -90,6 +95,7 @@ func Record(ctx context.Context, kube kubernetes.Interface, w io.Writer) (stop f
 		"Pod":        f.Core().V1().Pods().Informer(),
 		"Deployment": f.Apps().V1().Deployments().Informer(),
 		"Service":    f.Core().V1().Services().Informer(),
+		"Fence":      f.Core().V1().ConfigMaps().Informer(),
 	} {
 		if err := add(kind, inf); err != nil {
 			cancel()
@@ -132,11 +138,21 @@ func toEvent(kind string, o any) (Event, bool) {
 		m = v.ObjectMeta
 	case *corev1.Service:
 		m = v.ObjectMeta
+	case *corev1.ConfigMap:
+		shard, ok := strings.CutPrefix(v.Name, "atlas-fence-")
+		if !ok {
+			return Event{}, false
+		}
+		f, _ := strconv.ParseInt(v.Data["fence"], 10, 64)
+		rv, _ := strconv.ParseUint(v.ResourceVersion, 10, 64)
+		return Event{Kind: kind, UID: string(v.UID), NS: v.Namespace, Name: v.Name, Shard: shard, Fence: f, RV: rv}, true
 	default:
 		return Event{}, false
 	}
 	a, _ := strconv.Atoi(m.Labels["atlas.dev/attempt"])
 	f, _ := strconv.ParseInt(m.Annotations["atlas.dev/fence"], 10, 64)
+	rv, _ := strconv.ParseUint(m.ResourceVersion, 10, 64)
 	return Event{Kind: kind, UID: string(m.UID), NS: m.Namespace, Name: m.Name, Job: m.Labels["atlas.dev/job"],
-		Tenant: m.Labels["atlas.dev/tenant"], Attempt: a, Fence: f, Finished: finished, Deleting: m.DeletionTimestamp != nil}, true
+		Tenant: m.Labels["atlas.dev/tenant"], Shard: m.Labels["atlas.dev/shard"], Attempt: a, Fence: f, RV: rv,
+		Finished: finished, Deleting: m.DeletionTimestamp != nil}, true
 }

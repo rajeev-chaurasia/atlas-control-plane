@@ -37,3 +37,34 @@ func TestReplayFlagsOverlappingWorkloadsOnly(t *testing.T) {
 		t.Fatalf("latest versions wrong: %+v", latest)
 	}
 }
+
+func TestReplayFlagsWritesUnderASupersededFence(t *testing.T) {
+	rec := strings.Join([]string{
+		`{"type":"add","kind":"Fence","uid":"cm3","name":"atlas-fence-3","shard":"3","fence":7,"rv":100}`,
+		// Written under the fence in force, then a status update by the
+		// kubelet after a takeover: the controller did not write that.
+		`{"type":"add","kind":"Pod","uid":"p1","name":"j1-a1","job":"j1","shard":"3","attempt":1,"fence":7,"rv":110}`,
+		`{"type":"update","kind":"Fence","uid":"cm3","name":"atlas-fence-3","shard":"3","fence":8,"rv":120}`,
+		`{"type":"update","kind":"Pod","uid":"p1","name":"j1-a1","job":"j1","shard":"3","attempt":1,"fence":7,"rv":130}`,
+		// The new holder adopts it: a write at the current fence.
+		`{"type":"update","kind":"Pod","uid":"p1","name":"j1-a1","job":"j1","shard":"3","attempt":1,"fence":8,"rv":140}`,
+		// A paused holder wakes and creates under the old fence.
+		`{"type":"add","kind":"Pod","uid":"p2","name":"j2-a1","job":"j2","shard":"3","attempt":1,"fence":7,"rv":150}`,
+		// And lowers the fence on an object it no longer owns.
+		`{"type":"update","kind":"Pod","uid":"p1","name":"j1-a1","job":"j1","shard":"3","attempt":1,"fence":7,"rv":160}`,
+		// Another shard's fence says nothing about this one.
+		`{"type":"update","kind":"Fence","uid":"cm4","name":"atlas-fence-4","shard":"4","fence":50,"rv":105}`,
+		`{"type":"add","kind":"Pod","uid":"p3","name":"j3-a1","job":"j3","shard":"3","attempt":1,"fence":8,"rv":170}`,
+	}, "\n")
+	r := &Report{Counts: map[Kind]int{}}
+	latest := map[string]Event{}
+	if err := replay(strings.NewReader(rec), r, latest, map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	if r.Counts[SupersededWrite] != 2 {
+		t.Fatalf("superseded writes %d, want 2: %v", r.Counts[SupersededWrite], r.Findings)
+	}
+	if len(latest) != 3 {
+		t.Fatalf("fence ConfigMaps counted as objects: %d", len(latest))
+	}
+}

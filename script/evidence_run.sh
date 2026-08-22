@@ -34,7 +34,7 @@ kind: ClusterRole
 metadata: {name: atlas-load-record}
 rules:
   - apiGroups: [""]
-    resources: [pods, services]
+    resources: [pods, services, configmaps]
     verbs: [list, watch]
   - apiGroups: [apps]
     resources: [deployments]
