@@ -1,0 +1,29 @@
+{
+  "at": "2026-11-30T03:27:06.334735Z",
+  "objects": 14928,
+  "jobs": 14250,
+  "tenants": 96,
+  "transitions": 42567,
+  "recorded": true,
+  "recorded_events": 131798,
+  "recording_gaps": 0,
+  "violations": {
+    "cross_tenant_object": 0,
+    "duplicate_live_attempt": 0,
+    "ledger_chain_broken": 0,
+    "move_under_superseded_fence": 0,
+    "orphan_object": 0,
+    "stale_fence_object": 0,
+    "tenant_concurrency_exceeded": 0,
+    "tenant_gpu_quota_exceeded": 0,
+    "terminal_twice": 0,
+    "unclaimed_object": 0,
+    "unrecorded_fence_object": 0
+  },
+  "total_violations": 0,
+  "jobs_by_state": {
+    "CANCELLED": 696,
+    "SUCCEEDED": 13554
+  },
+  "findings": null
+}
