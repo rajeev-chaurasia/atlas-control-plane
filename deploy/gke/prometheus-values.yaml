@@ -7,14 +7,31 @@ prometheus:
     podMonitorSelectorNilUsesHelmValues: false
     retention: 3d
     scrapeInterval: 10s
+    # Replaying the write-ahead log after a restart needs more than steady
+    # state does; at 4Gi it was killed mid-replay and never came back.
     resources:
       requests: {cpu: 500m, memory: 2Gi}
-      limits: {memory: 4Gi}
+      limits: {memory: 6Gi}
     storageSpec:
       volumeClaimTemplate:
         spec:
           accessModes: [ReadWriteOnce]
           resources: {requests: {storage: 20Gi}}
+# Tenant pods come and go by the thousand during a run, and a series per pod
+# per container outlived each of them in memory. Nothing reads them: the
+# release gate and the SLO rules use Atlas's own metrics.
+kubelet:
+  serviceMonitor:
+    cAdvisorMetricRelabelings:
+      - {sourceLabels: [namespace], regex: "tenant-.*", action: drop}
+kube-state-metrics:
+  prometheus:
+    monitor:
+      metricRelabelings:
+        - {sourceLabels: [namespace], regex: "tenant-.*", action: drop}
+# Work nodes have no route to the public registry the exporter comes from.
+prometheus-node-exporter:
+  nodeSelector: {atlas.dev/pool: system}
 alertmanager:
   alertmanagerSpec:
     resources:
