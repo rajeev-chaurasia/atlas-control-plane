@@ -41,7 +41,8 @@ type summary struct {
 		MedianRunningSaturated float64 `json:"median_running_while_saturated"`
 		SaturatedSeconds       int     `json:"saturated_seconds"`
 	} `json:"timeline"`
-	ControllerKills int `json:"controller_kills"`
+	ControllerKills int            `json:"controller_kills"`
+	FenceRejections map[string]int `json:"fence_rejections"`
 	Audit           *struct {
 		Jobs      int `json:"jobs"`
 		Objects   int `json:"objects"`
@@ -115,6 +116,10 @@ func row(s summary) string {
 	}
 	if s.ControllerKills > 0 {
 		what = append(what, fmt.Sprintf("%d controller pods killed during the run", s.ControllerKills))
+	}
+	if s.FenceRejections != nil {
+		k, p := s.FenceRejections["kubernetes"], s.FenceRejections["postgres"]
+		result = append(result, fmt.Sprintf("%d stale writes refused (%d by the API server, %d by Postgres)", k+p, k, p))
 	}
 	if s.Audit != nil {
 		objects := fmt.Sprintf("%d objects", s.Audit.Objects)

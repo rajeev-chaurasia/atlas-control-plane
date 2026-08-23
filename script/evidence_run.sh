@@ -111,5 +111,14 @@ sleep 3
 go run ./cmd/atlas-audit -db "postgres://atlas:$PW@127.0.0.1:15432/atlas?sslmode=require" \
   -kubeconfig "${KUBECONFIG:-$HOME/.kube/config}" -recording "$OUT/objects.jsonl.gz" -out "$OUT/audit.json" > /dev/null || true
 kill $PF 2>/dev/null || true
+# Stale writes the fences refused, by where, over the run. A refused write
+# leaves no object behind, so the audit cannot count these itself.
+SECS=$(python3 -c "import json,datetime as d;r=json.load(open('$OUT/run.json'));print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(r['started'].replace('Z','+00:00'))).total_seconds())+60)")
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 19090:9090 >/dev/null 2>&1 &
+PF=$!
+sleep 3
+curl -sf --data-urlencode "query=sum by (at) (increase(atlas_fence_rejections_total[${SECS}s]))" \
+  http://127.0.0.1:19090/api/v1/query -o "$OUT/fence_rejections.json" || echo "no fence rejection counts: Prometheus unreachable"
+kill $PF 2>/dev/null || true
 python3 -c "import json;a=json.load(open('$OUT/audit.json'));print('audit:',a['jobs'],'jobs',a['objects'],'objects',a['recorded_events'],'recorded events',a['recording_gaps'],'gaps',a['total_violations'],'violations')"
 ls -la "$OUT"

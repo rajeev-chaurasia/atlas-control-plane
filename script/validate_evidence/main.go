@@ -46,16 +46,19 @@ type Summary struct {
 		HTTP          int `json:"http"`
 		GRPC          int `json:"grpc"`
 	} `json:"requests"`
-	DistinctJobs      int      `json:"distinct_jobs"`
-	TenantsSubmitting int      `json:"tenants_submitting"`
-	ReplayMismatches  int      `json:"replay_mismatches"`
-	SubmitLatency     Latency  `json:"submit_latency_successful"`
-	AllLatency        Latency  `json:"submit_latency_all_responses"`
-	Timeline          *Timing  `json:"timeline,omitempty"`
-	ControllerKills   int      `json:"controller_kills"`
-	Audit             *Audit   `json:"audit,omitempty"`
-	Chaos             *Chaos   `json:"chaos,omitempty"`
-	Files             []string `json:"files"`
+	DistinctJobs      int     `json:"distinct_jobs"`
+	TenantsSubmitting int     `json:"tenants_submitting"`
+	ReplayMismatches  int     `json:"replay_mismatches"`
+	SubmitLatency     Latency `json:"submit_latency_successful"`
+	AllLatency        Latency `json:"submit_latency_all_responses"`
+	Timeline          *Timing `json:"timeline,omitempty"`
+	ControllerKills   int     `json:"controller_kills"`
+	// FenceRejections counts stale writes refused, by where they were
+	// refused, from Prometheus over the run.
+	FenceRejections map[string]int `json:"fence_rejections,omitempty"`
+	Audit           *Audit         `json:"audit,omitempty"`
+	Chaos           *Chaos         `json:"chaos,omitempty"`
+	Files           []string       `json:"files"`
 }
 
 type Timing struct {
@@ -221,6 +224,28 @@ func summarize(dir string) (*Summary, error) {
 			t.MinRunningSaturated = 0
 		}
 		s.Timeline = t
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "fence_rejections.json")); err == nil {
+		var q struct {
+			Data struct {
+				Result []struct {
+					Metric map[string]string `json:"metric"`
+					Value  [2]any            `json:"value"`
+				} `json:"result"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(b, &q); err != nil {
+			return nil, fmt.Errorf("fence_rejections.json: %w", err)
+		}
+		s.FenceRejections = map[string]int{}
+		for _, r := range q.Data.Result {
+			v, _ := r.Value[1].(string)
+			f, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				return nil, fmt.Errorf("fence_rejections.json: %w", err)
+			}
+			s.FenceRejections[r.Metric["at"]] = int(math.Round(f))
+		}
 	}
 	if k, err := readCSV(filepath.Join(dir, "kills.csv")); err == nil {
 		s.ControllerKills = len(k)
