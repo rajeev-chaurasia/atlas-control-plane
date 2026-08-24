@@ -24,17 +24,26 @@ get() {
 TRAIN=$(submit "{\"kind\":\"training\",\"name\":\"l4-train\",\"idempotency_key\":\"$KEY-train\",\"gpus\":1,
   \"image\":\"$REGISTRY/workload:cuda\",\"command\":[\"python\",\"train.py\"],\"cpu_millis\":2000,\"memory_mib\":8192}" \
   | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
-echo "training job $TRAIN submitted; waiting for the L4 node to scale up and the job to finish"
+echo "training job $TRAIN submitted; waiting for the L4 node to scale up and the pod to start"
+POD=""
 for _ in $(seq 1 120); do
-  STATE=$(get "$TRAIN" | python3 -c "import json,sys;print(json.load(sys.stdin)['state'])")
-  [ "$STATE" = SUCCEEDED ] || [ "$STATE" = FAILED ] && break
+  POD=$(kubectl get pods -A -l "atlas.dev/job=$TRAIN" \
+    -o jsonpath='{range .items[?(@.status.phase!="Pending")]}{.metadata.namespace}/{.metadata.name}{end}')
+  [ -n "$POD" ] && break
   sleep 10
 done
+NS=${POD%%/*}
+kubectl -n "$NS" get pod "${POD#*/}" -o jsonpath='{.spec.nodeName}' > "$OUT/train-node.txt"
+# Atlas deletes a training pod once its outcome is in the ledger, so the log
+# is read while the pod is still there.
+kubectl -n "$NS" logs -f "${POD#*/}" > "$OUT/train-log.txt"
+tail -1 "$OUT/train-log.txt" > "$OUT/train-result.json"
+for _ in $(seq 1 60); do
+  STATE=$(get "$TRAIN" | python3 -c "import json,sys;print(json.load(sys.stdin)['state'])")
+  [ "$STATE" = SUCCEEDED ] || [ "$STATE" = FAILED ] && break
+  sleep 5
+done
 get "$TRAIN" > "$OUT/train-job.json"
-NS=$(python3 -c "import json;print(json.load(open('$OUT/train-job.json'))['namespace'])")
-OBJ=$(python3 -c "import json;print(json.load(open('$OUT/train-job.json'))['object'])")
-kubectl -n "$NS" logs "job/$OBJ" | tail -1 > "$OUT/train-result.json"
-kubectl -n "$NS" get pod -l "job-name=$OBJ" -o jsonpath='{.items[0].spec.nodeName}' > "$OUT/train-node.txt"
 kubectl get node "$(cat "$OUT/train-node.txt")" -o jsonpath='{.metadata.labels.cloud\.google\.com/gke-accelerator} {.metadata.labels.node\.kubernetes\.io/instance-type}' > "$OUT/train-node-type.txt"
 cat "$OUT/train-result.json"
 
