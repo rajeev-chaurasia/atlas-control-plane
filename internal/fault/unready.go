@@ -17,3 +17,6 @@ func Ready() bool { return false }
 func AfterClaim(context.Context) {}
 
 func WriteContext(ctx context.Context) context.Context { return ctx }
+
+// Frozen is false: this fault does not freeze the process.
+func Frozen() bool { return false }

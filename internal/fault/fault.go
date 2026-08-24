@@ -24,3 +24,7 @@ func AfterClaim(context.Context) {}
 
 // WriteContext is the context Kubernetes writes run under.
 func WriteContext(ctx context.Context) context.Context { return ctx }
+
+// Frozen reports whether the process is meant to be frozen right now, so that
+// lease renewal stops along with everything else, as it would in a real pause.
+func Frozen() bool { return false }

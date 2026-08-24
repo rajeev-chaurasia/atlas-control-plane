@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rajeev-chaurasia/atlas-control-plane/internal/fault"
 	"github.com/rajeev-chaurasia/atlas-control-plane/internal/lease"
 )
 
@@ -36,6 +37,10 @@ func Run(ctx context.Context, db lease.DB, cfg Config, work func(ctx context.Con
 		cfg.Retry = cfg.TTL / 3
 	}
 	for ctx.Err() == nil {
+		if fault.Frozen() {
+			sleep(ctx, cfg.Retry)
+			continue
+		}
 		sent := time.Now()
 		g, ok, err := lease.Acquire(ctx, db, cfg.Name, cfg.Holder, cfg.TTL)
 		if err != nil || !ok {
@@ -87,6 +92,9 @@ func hold(ctx context.Context, db lease.DB, cfg Config, g lease.Grant, deadline 
 			<-done
 			return
 		case <-tick.C:
+			if fault.Frozen() {
+				continue
+			}
 			sent := time.Now()
 			rctx, rcancel := context.WithTimeout(wctx, cfg.TTL/3)
 			_, ok, err := lease.Renew(rctx, db, g, cfg.TTL)

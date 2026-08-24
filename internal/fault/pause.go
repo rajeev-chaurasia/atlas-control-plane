@@ -5,6 +5,7 @@ package fault
 import (
 	"context"
 	"math/rand/v2"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,11 +20,30 @@ func Ready() bool { return true }
 // AfterClaim occasionally freezes for longer than the lease TTL, as a long
 // garbage collection pause, a CPU throttled container or a stalled node
 // would, after the controller has decided to write and before it writes.
+// Lease renewal stops for the same time through Frozen: a pause that only
+// held this goroutine would leave the lease renewing behind it, and the
+// controller would never become the stale holder this fault exists to make.
 func AfterClaim(context.Context) {
 	if rand.IntN(25) == 0 {
-		time.Sleep(25 * time.Second)
+		Freeze(25 * time.Second)
 	}
 }
+
+// Freeze stops lease renewal for d and sleeps through it.
+func Freeze(d time.Duration) {
+	until := time.Now().Add(d).UnixNano()
+	for {
+		cur := frozenUntil.Load()
+		if cur >= until || frozenUntil.CompareAndSwap(cur, until) {
+			break
+		}
+	}
+	time.Sleep(time.Until(time.Unix(0, until)))
+}
+
+var frozenUntil atomic.Int64
+
+func Frozen() bool { return time.Now().UnixNano() < frozenUntil.Load() }
 
 // WriteContext detaches the write from the lease's cancellation. A frozen
 // process does not run its own deadline timer either, so on waking it

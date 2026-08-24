@@ -72,6 +72,8 @@ jobs:
       - run: go test -race -count=1 ./...
       - name: The negative control's build really has no fences
         run: go test -count=1 -tags nofence ./internal/store
+      - name: The pause fault really makes a stale holder
+        run: go test -count=1 -tags fault_pause ./internal/leader
 
   evidence:
     runs-on: ubuntu-latest
