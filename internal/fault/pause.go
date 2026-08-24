@@ -23,11 +23,19 @@ func Ready() bool { return true }
 // Lease renewal stops for the same time through Frozen: a pause that only
 // held this goroutine would leave the lease renewing behind it, and the
 // controller would never become the stale holder this fault exists to make.
+//
+// At most one pause starts per process every two minutes. Each pause costs
+// the process every shard it holds, and the takeover's adoptions are claims
+// too, so a per-claim chance alone would set off pause after pause.
 func AfterClaim(context.Context) {
-	if rand.IntN(25) == 0 {
+	now := time.Now().UnixNano()
+	last := lastFreeze.Load()
+	if rand.IntN(25) == 0 && now-last > int64(2*time.Minute) && lastFreeze.CompareAndSwap(last, now) {
 		Freeze(25 * time.Second)
 	}
 }
+
+var lastFreeze atomic.Int64
 
 // Freeze stops lease renewal for d and sleeps through it.
 func Freeze(d time.Duration) {
