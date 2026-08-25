@@ -28,6 +28,6 @@ is the positive run.
   holder waits a settle period after raising the fence before writing.
 - Deletes are not fenced: an admission policy sees the old object on delete,
   which says nothing about who is deleting it. A stale controller could delete
-  a workload. See `docs/known-misses.md`.
+  a workload.
 - The policies only match the controller's own service account, so the Job
   and Deployment controllers updating status and annotations are unaffected.
