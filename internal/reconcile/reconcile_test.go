@@ -313,6 +313,39 @@ func TestNewHolderAdoptsTheOldHoldersObject(t *testing.T) {
 	}
 }
 
+// A holder that takes over records an outcome only for an object it has
+// stamped with its own fence. Otherwise a claim whose stamp never landed (its
+// claimer paused in between) is left newer than the object it names.
+func TestNewHolderStampsAFinishedObjectBeforeRecordingItsOutcome(t *testing.T) {
+	r := newRig(t)
+	rec := r.reconciler("a")
+	old := r.take("a", 50*time.Millisecond)
+	rec.ensureTenants(r.ctx, r.shard)
+	j := r.admitted("k1")
+	if err := rec.Sync(r.ctx, r.shard, old); err != nil {
+		t.Fatal(err)
+	}
+	r.setPhase(j, corev1.PodRunning)
+	r.eventually("job observed running", func() bool {
+		rec.Sync(r.ctx, r.shard, old)
+		return r.state(j.ID) == lifecycle.Running
+	})
+	r.setPhase(j, corev1.PodSucceeded)
+	time.Sleep(100 * time.Millisecond)
+	cur := r.take("b", time.Minute)
+	r.eventually("job observed succeeded", func() bool {
+		rec.Sync(r.ctx, r.shard, cur)
+		return r.state(j.ID) == lifecycle.Succeeded
+	})
+	k, err := admin.CoreV1().Pods(j.Namespace).Get(r.ctx, ObjectName(j), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.Annotations[fence.AnnFence] != strconv.FormatInt(cur.Fence, 10) {
+		t.Fatalf("outcome recorded for an object stamped %s, holder fence %d", k.Annotations[fence.AnnFence], cur.Fence)
+	}
+}
+
 func TestFailedAttemptIsRetriedAndItsObjectRemoved(t *testing.T) {
 	r := newRig(t)
 	rec := r.reconciler("a")

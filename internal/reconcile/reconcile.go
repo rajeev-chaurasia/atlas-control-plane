@@ -296,6 +296,10 @@ func (r *Reconciler) Sync(ctx context.Context, shard int, auth store.Authority) 
 			err = r.create(ctx, j, auth, wantFence)
 		case !o.exists && j.State == lifecycle.Running:
 			err = r.move(ctx, auth, j, lifecycle.AttemptFailed, "workload object disappeared")
+		// Stamp before acting on what the object reports, so an outcome is
+		// only recorded by the holder whose claim the object carries.
+		case o.fence < wantFence:
+			err = r.adopt(ctx, j, auth)
 		case o.failed != "":
 			err = r.move(ctx, auth, j, lifecycle.AttemptFailed, o.failed)
 		case o.done:
@@ -304,8 +308,6 @@ func (r *Reconciler) Sync(ctx context.Context, shard int, auth store.Authority) 
 			err = r.move(ctx, auth, j, lifecycle.Start, "")
 		case j.State == lifecycle.Admitted && j.AdmittedAt != nil && time.Since(*j.AdmittedAt) > r.cfg.StartTimeout:
 			err = r.move(ctx, auth, j, lifecycle.AttemptFailed, "did not start within the start timeout")
-		case o.fence < wantFence:
-			err = r.adopt(ctx, j, auth)
 		default:
 			acted = false
 		}
