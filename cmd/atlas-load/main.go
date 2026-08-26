@@ -110,6 +110,12 @@ func main() {
 	serve := flag.String("serve", "", "after the run, serve the output directory here until /done is requested")
 	record := flag.Bool("record", false, "record every object Atlas writes, for the ownership audit, into objects.jsonl.gz")
 	flag.Parse()
+	// A run that started from mangled flags would still run, on defaults,
+	// and look like evidence.
+	if (c.Mode != "ownership" && c.Mode != "saturation") || flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "bad arguments: mode %q, left over %q\n", c.Mode, flag.Args())
+		os.Exit(2)
+	}
 	c.DurationS, c.RunForMinS, c.RunForMaxS, c.KillEveryS = c.Duration.Seconds(), c.RunForMin.Seconds(), c.RunForMax.Seconds(), c.KillEvery.Seconds()
 	c.Transports, c.Version = []string{"http", "grpc"}, run.Version
 
