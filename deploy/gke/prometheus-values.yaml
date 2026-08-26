@@ -24,6 +24,10 @@ kubelet:
   serviceMonitor:
     cAdvisorMetricRelabelings:
       - {sourceLabels: [namespace], regex: "tenant-.*", action: drop}
+    metricRelabelings:
+      - {sourceLabels: [namespace], regex: "tenant-.*", action: drop}
+    probesMetricRelabelings:
+      - {sourceLabels: [namespace], regex: "tenant-.*", action: drop}
 kube-state-metrics:
   prometheus:
     monitor:
