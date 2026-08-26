@@ -24,6 +24,9 @@ kubelet:
   serviceMonitor:
     cAdvisorMetricRelabelings:
       - {sourceLabels: [namespace], regex: "tenant-.*", action: drop}
+      # Pod sandbox network series carry the pause image instead of the
+      # tenant namespace, one set per tenant pod, and nothing reads them.
+      - {sourceLabels: [image], regex: ".*/pause:.*", action: drop}
     metricRelabelings:
       - {sourceLabels: [namespace], regex: "tenant-.*", action: drop}
     probesMetricRelabelings:
