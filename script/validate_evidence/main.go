@@ -65,6 +65,7 @@ type Timing struct {
 	Seconds                int     `json:"seconds"`
 	MaxRunning             int     `json:"max_running"`
 	MaxRunningGPUs         int     `json:"max_running_gpus"`
+	MaxQueued              int     `json:"max_queued"`
 	SaturatedSeconds       int     `json:"saturated_seconds"`
 	MedianRunningSaturated float64 `json:"median_running_while_saturated"`
 	MinRunningSaturated    int     `json:"min_running_while_saturated"`
@@ -210,6 +211,7 @@ func summarize(dir string) (*Summary, error) {
 			q, _ := strconv.Atoi(r["queued"])
 			t.MaxRunning = max(t.MaxRunning, run)
 			t.MaxRunningGPUs = max(t.MaxRunningGPUs, gpus)
+			t.MaxQueued = max(t.MaxQueued, q)
 			// Saturated: work was waiting while the sample was taken.
 			if q > 0 {
 				sat = append(sat, float64(run))

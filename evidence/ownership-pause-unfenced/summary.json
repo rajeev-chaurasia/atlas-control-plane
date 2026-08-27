@@ -58,6 +58,7 @@
     "seconds": 651,
     "max_running": 539,
     "max_running_gpus": 181,
+    "max_queued": 93,
     "saturated_seconds": 341,
     "median_running_while_saturated": 373,
     "min_running_while_saturated": 0

@@ -41,6 +41,7 @@ type summary struct {
 	} `json:"submit_latency_successful"`
 	Timeline *struct {
 		MaxRunning             int     `json:"max_running"`
+		MaxQueued              int     `json:"max_queued"`
 		MedianRunningSaturated float64 `json:"median_running_while_saturated"`
 		SaturatedSeconds       int     `json:"saturated_seconds"`
 	} `json:"timeline"`
@@ -114,8 +115,8 @@ func row(s summary) string {
 		}
 	}
 	if s.Timeline != nil && s.Timeline.MaxRunning > 0 {
-		result = append(result, fmt.Sprintf("peak %d jobs running at once; median %.0f while work was queued (%d s)",
-			s.Timeline.MaxRunning, s.Timeline.MedianRunningSaturated, s.Timeline.SaturatedSeconds))
+		result = append(result, fmt.Sprintf("peak %d jobs running at once and %d queued; median %.0f running while work was queued (%d s)",
+			s.Timeline.MaxRunning, s.Timeline.MaxQueued, s.Timeline.MedianRunningSaturated, s.Timeline.SaturatedSeconds))
 	}
 	if s.ControllerKills > 0 {
 		what = append(what, fmt.Sprintf("%d controller pods killed during the run", s.ControllerKills))
