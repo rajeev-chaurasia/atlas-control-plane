@@ -1,0 +1,87 @@
+{
+  "at": "2026-11-30T06:41:37.704348Z",
+  "objects": 6002,
+  "jobs": 5711,
+  "tenants": 96,
+  "transitions": 17122,
+  "recorded": true,
+  "recorded_events": 63310,
+  "recording_gaps": 0,
+  "violations": {
+    "cross_tenant_object": 0,
+    "duplicate_live_attempt": 0,
+    "ledger_chain_broken": 0,
+    "move_under_superseded_fence": 0,
+    "orphan_object": 0,
+    "stale_fence_object": 2,
+    "tenant_concurrency_exceeded": 0,
+    "tenant_gpu_quota_exceeded": 0,
+    "terminal_twice": 0,
+    "unclaimed_object": 0,
+    "unrecorded_fence_object": 0,
+    "write_under_superseded_fence": 12
+  },
+  "total_violations": 14,
+  "jobs_by_state": {
+    "CANCELLED": 291,
+    "SUCCEEDED": 5420
+  },
+  "findings": [
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Pod tenant-t084/load-eedloliendyq-a1 written with fence 167 after shard 5 was raised to 169"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Pod tenant-t049/load-j3n23rzvpwhu-a1 written with fence 162 after shard 10 was raised to 164"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Deployment tenant-t013/serve-abvogcdlxvua-a1 written with fence 164 after shard 1 was raised to 165"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Service tenant-t013/serve-abvogcdlxvua-a1 written with fence 164 after shard 1 was raised to 165"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Deployment tenant-t053/serve-fmup7jfdr2xi-a1 written with fence 172 after shard 5 was raised to 173"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Service tenant-t053/serve-fmup7jfdr2xi-a1 written with fence 172 after shard 5 was raised to 173"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Deployment tenant-t052/serve-aaticcevboze-a1 written with fence 170 after shard 2 was raised to 171"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Service tenant-t052/serve-aaticcevboze-a1 written with fence 170 after shard 2 was raised to 171"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Deployment tenant-t075/serve-yrgs53gpcbse-a1 written with fence 167 after shard 13 was raised to 168"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Service tenant-t075/serve-yrgs53gpcbse-a1 written with fence 167 after shard 13 was raised to 168"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Deployment tenant-t074/serve-yp6fr4y7ppqi-a1 written with fence 172 after shard 10 was raised to 173"
+    },
+    {
+      "kind": "write_under_superseded_fence",
+      "detail": "Service tenant-t074/serve-yp6fr4y7ppqi-a1 written with fence 172 after shard 10 was raised to 173"
+    },
+    {
+      "kind": "stale_fence_object",
+      "detail": "Deployment tenant-t088/serve-qwr6hwkfumli-a1 fence 177, claim 178"
+    },
+    {
+      "kind": "stale_fence_object",
+      "detail": "Service tenant-t088/serve-qwr6hwkfumli-a1 fence 177, claim 178"
+    }
+  ]
+}

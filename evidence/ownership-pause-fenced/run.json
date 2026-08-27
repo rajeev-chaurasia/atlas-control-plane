@@ -1,0 +1,26 @@
+{
+  "mode": "ownership",
+  "total": 6000,
+  "rate_per_second": 10,
+  "duration_seconds": 600,
+  "seed": 1,
+  "duplicate_ratio": 0.05,
+  "zipf_s": 0,
+  "run_for_min_seconds": 10,
+  "run_for_max_seconds": 40,
+  "kill_every_seconds": 60,
+  "image": "us-central1-docker.pkg.dev/medi-agent-490106/atlas/busybox:1.36",
+  "tenants": 96,
+  "max_outstanding": 4000,
+  "label": "ownership-pause-fenced",
+  "started": "2026-11-30T07:38:38.314296858Z",
+  "submits_ended": "2026-11-30T07:48:38.217302009Z",
+  "finished": "2026-11-30T07:49:29.054092498Z",
+  "all_terminal": true,
+  "transports": [
+    "http",
+    "grpc"
+  ],
+  "load_version": "0467cfa-fault-pause",
+  "inference_fraction": 0.05
+}

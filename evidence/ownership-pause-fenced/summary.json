@@ -1,0 +1,106 @@
+{
+  "phase": "ownership-pause-fenced",
+  "run": {
+    "mode": "ownership",
+    "total": 6000,
+    "rate_per_second": 10,
+    "duration_seconds": 600,
+    "seed": 1,
+    "duplicate_ratio": 0.05,
+    "zipf_s": 0,
+    "run_for_min_seconds": 10,
+    "run_for_max_seconds": 40,
+    "kill_every_seconds": 60,
+    "image": "us-central1-docker.pkg.dev/medi-agent-490106/atlas/busybox:1.36",
+    "tenants": 96,
+    "max_outstanding": 4000,
+    "label": "ownership-pause-fenced",
+    "started": "2026-11-30T07:38:38.314296858Z",
+    "submits_ended": "2026-11-30T07:48:38.217302009Z",
+    "finished": "2026-11-30T07:49:29.054092498Z",
+    "all_terminal": true,
+    "transports": [
+      "http",
+      "grpc"
+    ],
+    "load_version": "0467cfa-fault-pause",
+    "inference_fraction": 0.05
+  },
+  "requests": {
+    "total": 6000,
+    "accepted": 5711,
+    "replayed": 289,
+    "shed": 0,
+    "client_errors": 0,
+    "server_errors": 0,
+    "generator_full": 0,
+    "http": 2988,
+    "grpc": 3012
+  },
+  "distinct_jobs": 5711,
+  "tenants_submitting": 96,
+  "replay_mismatches": 0,
+  "submit_latency_successful": {
+    "count": 6000,
+    "p50_ms": 2.104,
+    "p95_ms": 2.666,
+    "p99_ms": 3.204,
+    "max_ms": 53.76
+  },
+  "submit_latency_all_responses": {
+    "count": 6000,
+    "p50_ms": 2.104,
+    "p95_ms": 2.666,
+    "p99_ms": 3.204,
+    "max_ms": 53.76
+  },
+  "timeline": {
+    "seconds": 651,
+    "max_running": 545,
+    "max_running_gpus": 176,
+    "saturated_seconds": 290,
+    "median_running_while_saturated": 333,
+    "min_running_while_saturated": 0
+  },
+  "controller_kills": 10,
+  "fence_rejections": {
+    "kubernetes": 6
+  },
+  "audit": {
+    "jobs": 5711,
+    "objects": 6002,
+    "transitions": 17116,
+    "total_violations": 0,
+    "violations": {
+      "cross_tenant_object": 0,
+      "duplicate_live_attempt": 0,
+      "ledger_chain_broken": 0,
+      "move_under_superseded_fence": 0,
+      "orphan_object": 0,
+      "stale_fence_object": 0,
+      "tenant_concurrency_exceeded": 0,
+      "tenant_gpu_quota_exceeded": 0,
+      "terminal_twice": 0,
+      "unclaimed_object": 0,
+      "unrecorded_fence_object": 0,
+      "write_under_superseded_fence": 0
+    },
+    "jobs_by_state": {
+      "CANCELLED": 291,
+      "SUCCEEDED": 5420
+    },
+    "recording": {
+      "events": 61053,
+      "gaps": 0
+    }
+  },
+  "files": [
+    "audit.json",
+    "fence_rejections.json",
+    "kills.csv",
+    "objects.jsonl.gz",
+    "requests.csv",
+    "run.json",
+    "timeline.csv"
+  ]
+}

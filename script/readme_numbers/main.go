@@ -20,7 +20,10 @@ const (
 )
 
 type summary struct {
-	Phase    string `json:"phase"`
+	Phase string `json:"phase"`
+	Run   struct {
+		Version string `json:"load_version"`
+	} `json:"run"`
 	Requests struct {
 		Total        int `json:"total"`
 		Accepted     int `json:"accepted"`
@@ -116,6 +119,14 @@ func row(s summary) string {
 	}
 	if s.ControllerKills > 0 {
 		what = append(what, fmt.Sprintf("%d controller pods killed during the run", s.ControllerKills))
+	}
+	// The image a run used is the build that ran, so its fault tags say
+	// what the run did to Atlas.
+	if strings.Contains(s.Run.Version, "pause") {
+		what = append(what, "controllers frozen at random for 25 s right after claiming work, long enough to lose their shard, then left to write")
+	}
+	if strings.Contains(s.Run.Version, "nofence") {
+		what = append(what, "**every fence switched off**: Postgres checks compiled out and the API server policies removed")
 	}
 	if s.FenceRejections != nil {
 		k, p := s.FenceRejections["kubernetes"], s.FenceRejections["postgres"]
