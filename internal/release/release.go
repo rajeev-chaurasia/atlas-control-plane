@@ -112,6 +112,19 @@ func (a *App) Promote(ctx context.Context, st State) error {
 
 // Rollback ends the canary and leaves the stable tag untouched.
 func (a *App) Rollback(ctx context.Context, st State, reasons []string) error {
+	// Argo CD starts no new sync while one runs, and a bad release's own sync
+	// can retry for many minutes waiting on the unhealthy canary. Ending it
+	// is what `argocd app terminate-op` does.
+	u, err := a.get(ctx)
+	if err != nil {
+		return err
+	}
+	if phase, _, _ := unstructured.NestedString(u.Object, "status", "operationState", "phase"); phase == "Running" {
+		body := []byte(`{"status":{"operationState":{"phase":"Terminating"}}}`)
+		if _, err := a.client.Resource(appGVR).Namespace(a.Namespace).Patch(ctx, a.Name, types.MergePatchType, body, metav1.PatchOptions{}); err != nil {
+			return err
+		}
+	}
 	p := st.Params
 	p["canary.enabled"] = "false"
 	why := strings.Join(reasons, "; ")

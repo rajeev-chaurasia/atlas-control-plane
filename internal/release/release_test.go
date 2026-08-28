@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -59,5 +60,31 @@ func TestRollbackLeavesStableAlone(t *testing.T) {
 	st, _ = a.State(ctx)
 	if st.Canary || st.StableTag != "v1" || !strings.HasPrefix(st.Decision, "rollback:r1:canary restarted") {
 		t.Fatalf("after rollback: %+v", st)
+	}
+}
+
+// A bad release can leave Argo CD retrying a sync that never finishes, such
+// as one waiting for an unready canary before its PostSync hook. A rollback
+// queued behind it would wait out every retry.
+func TestRollbackEndsAStuckSync(t *testing.T) {
+	a, ctx := client(), context.Background()
+	if err := a.Start(ctx, "v2", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := a.get(ctx)
+	unstructured.SetNestedField(u.Object, "Running", "status", "operationState", "phase")
+	if _, err := a.client.Resource(appGVR).Namespace("argocd").Update(ctx, u, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := a.State(ctx)
+	if err := a.Rollback(ctx, st, []string{"canary never became available"}); err != nil {
+		t.Fatal(err)
+	}
+	u, _ = a.get(ctx)
+	if phase, _, _ := unstructured.NestedString(u.Object, "status", "operationState", "phase"); phase != "Terminating" {
+		t.Fatalf("running sync left in phase %q", phase)
+	}
+	if st, _ := a.State(ctx); st.Canary {
+		t.Fatal("canary still enabled")
 	}
 }
