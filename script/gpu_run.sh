@@ -11,14 +11,19 @@ REGISTRY=$(terraform -chdir=deploy/terraform output -raw registry)
 TOKEN=$(go run ./script/yaml2json var/tenants-gke.yaml | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['token'])")
 KEY=gpu-$(date +%s)
 
-kubectl -n atlas-system port-forward svc/atlas-api 18080:80 >/dev/null 2>&1 &
-PF=$!
+forward() {
+  kubectl -n atlas-system port-forward svc/atlas-api 18080:80 >/dev/null 2>&1 &
+  PF=$!
+  sleep 3
+}
+forward
 trap 'kill $PF 2>/dev/null || true' EXIT
-sleep 3
 submit() {
   curl -sf -X POST http://127.0.0.1:18080/v1/jobs -H "Authorization: Bearer $TOKEN" -d "$1"
 }
 get() {
+  # A port-forward does not survive a dropped connection to the cluster.
+  kill -0 "$PF" 2>/dev/null || forward
   curl -sf http://127.0.0.1:18080/v1/jobs/"$1" -H "Authorization: Bearer $TOKEN"
 }
 TRAIN=$(submit "{\"kind\":\"training\",\"name\":\"l4-train\",\"idempotency_key\":\"$KEY-train\",\"gpus\":1,
@@ -28,7 +33,7 @@ echo "training job $TRAIN submitted; waiting for the L4 node to scale up and the
 POD=""
 for _ in $(seq 1 120); do
   POD=$(kubectl get pods -A -l "atlas.dev/job=$TRAIN" \
-    -o jsonpath='{range .items[?(@.status.phase!="Pending")]}{.metadata.namespace}/{.metadata.name}{end}')
+    -o jsonpath='{range .items[?(@.status.phase!="Pending")]}{.metadata.namespace}/{.metadata.name}{end}' || true)
   [ -n "$POD" ] && break
   sleep 10
 done
@@ -36,10 +41,17 @@ NS=${POD%%/*}
 kubectl -n "$NS" get pod "${POD#*/}" -o jsonpath='{.spec.nodeName}' > "$OUT/train-node.txt"
 # Atlas deletes a training pod once its outcome is in the ledger, so the log
 # is read while the pod is still there.
-kubectl -n "$NS" logs -f "${POD#*/}" > "$OUT/train-log.txt"
+# A dropped connection ends the follow early; follow again until the result
+# line is in or the pod is gone.
+for _ in $(seq 1 30); do
+  kubectl -n "$NS" logs -f "${POD#*/}" > "$OUT/train-log.txt" || true
+  tail -1 "$OUT/train-log.txt" | python3 -c "import json,sys;json.load(sys.stdin)" 2>/dev/null && break
+  kubectl -n "$NS" get pod "${POD#*/}" >/dev/null 2>&1 || break
+  sleep 5
+done
 tail -1 "$OUT/train-log.txt" > "$OUT/train-result.json"
 for _ in $(seq 1 60); do
-  STATE=$(get "$TRAIN" | python3 -c "import json,sys;print(json.load(sys.stdin)['state'])")
+  STATE=$(get "$TRAIN" | python3 -c "import json,sys;print(json.load(sys.stdin)['state'])" || true)
   [ "$STATE" = SUCCEEDED ] || [ "$STATE" = FAILED ] && break
   sleep 5
 done
@@ -51,7 +63,7 @@ INF=$(submit "{\"kind\":\"inference\",\"name\":\"l4-serve\",\"idempotency_key\":
   \"image\":\"$REGISTRY/workload:cuda\",\"command\":[\"python\",\"serve.py\"],\"cpu_millis\":1000,\"memory_mib\":4096}" \
   | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
 for _ in $(seq 1 90); do
-  STATE=$(get "$INF" | python3 -c "import json,sys;print(json.load(sys.stdin)['state'])")
+  STATE=$(get "$INF" | python3 -c "import json,sys;print(json.load(sys.stdin)['state'])" || true)
   [ "$STATE" = RUNNING ] && break
   sleep 10
 done
