@@ -89,7 +89,7 @@ type Verdict struct {
 func (t Thresholds) queries() map[string]string {
 	w := t.Window
 	p99 := func(track string) string {
-		return fmt.Sprintf(`histogram_quantile(0.99, sum by (le) (rate(atlas_reconcile_seconds_bucket{track=%q}[%s])))`, track, w)
+		return fmt.Sprintf(`histogram_quantile(0.99, sum by (le) (rate(atlas_write_seconds_bucket{track=%q}[%s])))`, track, w)
 	}
 	return map[string]string{
 		"canary_up":          `min(up{job="atlas-controller", track="canary"})`,

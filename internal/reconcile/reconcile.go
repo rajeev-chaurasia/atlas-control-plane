@@ -328,6 +328,7 @@ func (r *Reconciler) Sync(ctx context.Context, shard int, auth store.Authority) 
 }
 
 func (r *Reconciler) move(ctx context.Context, auth store.Authority, j store.Job, ev lifecycle.Event, reason string) error {
+	defer func(start time.Time) { telemetry.Write.Observe(time.Since(start).Seconds()) }(time.Now())
 	if err := fault.BeforeWrite(ctx); err != nil {
 		return err
 	}
@@ -356,6 +357,7 @@ func (r *Reconciler) fenceMoved(ctx context.Context, auth store.Authority) bool 
 }
 
 func (r *Reconciler) create(ctx context.Context, j store.Job, auth store.Authority, f int64) error {
+	defer func(start time.Time) { telemetry.Write.Observe(time.Since(start).Seconds()) }(time.Now())
 	if err := fault.BeforeWrite(ctx); err != nil {
 		return err
 	}

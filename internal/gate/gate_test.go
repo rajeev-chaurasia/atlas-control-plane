@@ -25,8 +25,8 @@ func healthy() fake {
 		`kube_pod_container_status_restarts_total`:              0,
 		`atlas_reconcile_ops_total{track="canary"}[`:            200,
 		`atlas_reconcile_ops_total{track="canary", result="err`: 0,
-		`atlas_reconcile_seconds_bucket{track="canary"}`:        0.08,
-		`atlas_reconcile_seconds_bucket{track="stable"}`:        0.07,
+		`atlas_write_seconds_bucket{track="canary"}`:            0.08,
+		`atlas_write_seconds_bucket{track="stable"}`:            0.07,
 		`atlas_lease_held{track="canary"`:                       2,
 	}
 }
@@ -55,14 +55,14 @@ func TestEachBadReleaseIsRolledBack(t *testing.T) {
 	}{
 		"crash":  {func(f fake) { f[`kube_pod_container_status_restarts_total`] = 2 }, true},
 		"errors": {func(f fake) { f[`atlas_reconcile_ops_total{track="canary", result="err`] = 40 }, true},
-		"slow":   {func(f fake) { f[`atlas_reconcile_seconds_bucket{track="canary"}`] = 0.9 }, false},
+		"slow":   {func(f fake) { f[`atlas_write_seconds_bucket{track="canary"}`] = 0.9 }, false},
 		"unready": {func(f fake) {
 			delete(f, `kube_deployment_status_replicas_available`)
 			delete(f, `up{job="atlas-controller", track="canary"}`)
 		}, false},
 		"idle":        {func(f fake) { f[`atlas_reconcile_ops_total{track="canary"}[`] = 3 }, false},
 		"no shard":    {func(f fake) { f[`atlas_lease_held{track="canary"`] = 0 }, false},
-		"no evidence": {func(f fake) { delete(f, `atlas_reconcile_seconds_bucket{track="canary"}`) }, false},
+		"no evidence": {func(f fake) { delete(f, `atlas_write_seconds_bucket{track="canary"}`) }, false},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -82,8 +82,8 @@ func TestEachBadReleaseIsRolledBack(t *testing.T) {
 // stable track is not this release's fault.
 func TestLatencyIsJudgedAgainstStable(t *testing.T) {
 	f := healthy()
-	f[`atlas_reconcile_seconds_bucket{track="stable"}`] = 0.4
-	f[`atlas_reconcile_seconds_bucket{track="canary"}`] = 0.5
+	f[`atlas_write_seconds_bucket{track="stable"}`] = 0.4
+	f[`atlas_write_seconds_bucket{track="canary"}`] = 0.5
 	if v := eval(t, f, true); !v.Promote {
 		t.Fatalf("%+v", v)
 	}

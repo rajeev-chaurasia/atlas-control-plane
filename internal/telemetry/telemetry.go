@@ -52,6 +52,12 @@ var (
 	GateDecisions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "atlas_gate_decisions_total", Help: "Release gate verdicts, by decision.",
 	}, []string{"decision"})
+	// The release gate's latency signal: a canary owns this time end to end,
+	// unlike admission-to-object time, which is mostly waiting for a pass.
+	Write = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name: "atlas_write_seconds", Help: "Time one reconciler write takes, from deciding to write to the answer.",
+		Buckets: latencyBuckets,
+	})
 	FenceRejects = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "atlas_fence_rejections_total", Help: "Writes refused because the writer's fence was stale, by where they were refused.",
 	}, []string{"at"})
@@ -70,7 +76,7 @@ var (
 )
 
 func init() {
-	prometheus.MustRegister(ReconcileOps, GateDecisions, APIRequests, Shed, AdmissionRound, AdmissionWait, Admitted, Reconcile,
+	prometheus.MustRegister(ReconcileOps, Write, GateDecisions, APIRequests, Shed, AdmissionRound, AdmissionWait, Admitted, Reconcile,
 		Transitions, FenceRejects, LeaseHeld, JobsByState, QueueDepth, BuildInfo)
 }
 
