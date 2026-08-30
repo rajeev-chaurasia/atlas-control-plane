@@ -66,6 +66,19 @@ type summary struct {
 			MaxS       float64 `json:"recovery_max_seconds"`
 		} `json:"by_category"`
 	} `json:"chaos"`
+	GPU *struct {
+		NodeType    string  `json:"node_type"`
+		TrainState  string  `json:"train_state"`
+		TrainDevice string  `json:"train_device"`
+		TrainCUDA   bool    `json:"train_cuda_available"`
+		Steps       int     `json:"steps"`
+		FirstLoss   float64 `json:"first_loss"`
+		LastLoss    float64 `json:"last_loss"`
+		ServeState  string  `json:"serve_state"`
+		ServeDevice string  `json:"serve_device"`
+		ServeCUDA   bool    `json:"serve_cuda_available"`
+		Predictions int     `json:"predictions"`
+	} `json:"gpu"`
 }
 
 func main() {
@@ -142,6 +155,9 @@ func row(s summary) string {
 	}
 	if s.Chaos != nil {
 		what = append(what, fmt.Sprintf("%d injected failures", s.Chaos.Injections))
+		if strings.HasSuffix(s.Phase, "-blind") {
+			what = append(what, "**release gate set to promote every canary**")
+		}
 		result = append(result, fmt.Sprintf("**%d of %d recovered without intervention**", s.Chaos.Recovered, s.Chaos.Injections))
 		var cats []string
 		for k := range s.Chaos.ByCategory {
@@ -150,8 +166,17 @@ func row(s summary) string {
 		sort.Strings(cats)
 		for _, k := range cats {
 			c := s.Chaos.ByCategory[k]
+			if c.Recovered == 0 {
+				result = append(result, fmt.Sprintf("%s %d/%d", k, c.Recovered, c.Injections))
+				continue
+			}
 			result = append(result, fmt.Sprintf("%s %d/%d, median %.0f s, worst %.0f s", k, c.Recovered, c.Injections, c.P50S, c.MaxS))
 		}
+	}
+	if g := s.GPU; g != nil {
+		what = append(what, fmt.Sprintf("one training job and one inference service submitted to Atlas, 1 GPU each, placed on a %s node", g.NodeType))
+		result = append(result, fmt.Sprintf("training %s on %s (CUDA %v), %d steps, loss %.2f to %.2f", g.TrainState, g.TrainDevice, g.TrainCUDA, g.Steps, g.FirstLoss, g.LastLoss))
+		result = append(result, fmt.Sprintf("inference %s on %s (CUDA %v), answered %d predictions", g.ServeState, g.ServeDevice, g.ServeCUDA, g.Predictions))
 	}
 	return fmt.Sprintf("| `%s` | %s | %s |\n", s.Phase, strings.Join(what, "; "), strings.Join(result, "; "))
 }

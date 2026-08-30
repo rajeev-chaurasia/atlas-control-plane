@@ -58,6 +58,7 @@ type Summary struct {
 	FenceRejections map[string]int `json:"fence_rejections,omitempty"`
 	Audit           *Audit         `json:"audit,omitempty"`
 	Chaos           *Chaos         `json:"chaos,omitempty"`
+	GPU             *GPU           `json:"gpu,omitempty"`
 	Files           []string       `json:"files"`
 }
 
@@ -69,6 +70,52 @@ type Timing struct {
 	SaturatedSeconds       int     `json:"saturated_seconds"`
 	MedianRunningSaturated float64 `json:"median_running_while_saturated"`
 	MinRunningSaturated    int     `json:"min_running_while_saturated"`
+}
+
+// GPU is what the workloads on the GPU node reported about the device,
+// next to the job state Atlas recorded for them.
+type GPU struct {
+	NodeType    string  `json:"node_type"`
+	TrainState  string  `json:"train_state"`
+	TrainDevice string  `json:"train_device"`
+	TrainCUDA   bool    `json:"train_cuda_available"`
+	Steps       int     `json:"steps"`
+	FirstLoss   float64 `json:"first_loss"`
+	LastLoss    float64 `json:"last_loss"`
+	ServeState  string  `json:"serve_state"`
+	ServeDevice string  `json:"serve_device"`
+	ServeCUDA   bool    `json:"serve_cuda_available"`
+	Predictions int     `json:"predictions"`
+}
+
+func gpu(dir string) *GPU {
+	var train struct {
+		Device    string  `json:"device"`
+		CUDA      bool    `json:"cuda_available"`
+		Steps     int     `json:"steps"`
+		FirstLoss float64 `json:"first_loss"`
+		LastLoss  float64 `json:"last_loss"`
+	}
+	var serve struct {
+		Device      string `json:"device"`
+		CUDA        bool   `json:"cuda_available"`
+		Predictions []int  `json:"predictions"`
+	}
+	var trainJob, serveJob struct {
+		State string `json:"state"`
+	}
+	for f, v := range map[string]any{"train-result.json": &train, "serve-result.json": &serve, "train-job.json": &trainJob, "serve-job.json": &serveJob} {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil || json.Unmarshal(b, v) != nil {
+			return nil
+		}
+	}
+	node, _ := os.ReadFile(filepath.Join(dir, "train-node-type.txt"))
+	return &GPU{
+		NodeType: strings.TrimSpace(string(node)), TrainState: trainJob.State, TrainDevice: train.Device, TrainCUDA: train.CUDA,
+		Steps: train.Steps, FirstLoss: train.FirstLoss, LastLoss: train.LastLoss,
+		ServeState: serveJob.State, ServeDevice: serve.Device, ServeCUDA: serve.CUDA, Predictions: len(serve.Predictions),
+	}
 }
 
 type Chaos struct {
@@ -154,8 +201,9 @@ func summarize(dir string) (*Summary, error) {
 	if b, err := os.ReadFile(filepath.Join(dir, "injections.jsonl")); err == nil {
 		s.Chaos = chaos(b)
 	}
+	s.GPU = gpu(dir)
 	rows, err := readCSV(filepath.Join(dir, "requests.csv"))
-	if err != nil && s.Chaos == nil {
+	if err != nil && s.Chaos == nil && s.GPU == nil {
 		return nil, err
 	}
 	var ok, all []float64
