@@ -1,0 +1,1 @@
+nvidia-l4 g2-standard-8

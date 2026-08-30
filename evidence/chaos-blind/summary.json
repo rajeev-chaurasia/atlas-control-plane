@@ -1,0 +1,54 @@
+{
+  "phase": "chaos-blind",
+  "run": null,
+  "requests": {
+    "total": 0,
+    "accepted": 0,
+    "replayed": 0,
+    "shed": 0,
+    "client_errors": 0,
+    "server_errors": 0,
+    "generator_full": 0,
+    "http": 0,
+    "grpc": 0
+  },
+  "distinct_jobs": 0,
+  "tenants_submitting": 0,
+  "replay_mismatches": 0,
+  "submit_latency_successful": {
+    "count": 0,
+    "p50_ms": 0,
+    "p95_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "submit_latency_all_responses": {
+    "count": 0,
+    "p50_ms": 0,
+    "p95_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "controller_kills": 0,
+  "chaos": {
+    "injections": 4,
+    "recovered": 0,
+    "by_category": {
+      "release": {
+        "injections": 4,
+        "recovered": 0,
+        "recovery_p50_seconds": 0,
+        "recovery_max_seconds": 0
+      }
+    },
+    "unrecovered": [
+      "1 bad_release_errors: promoted by the blind gate: promote:chaos-1-errors",
+      "2 bad_release_unready: promoted by the blind gate: promote:chaos-2-unready",
+      "3 bad_release_slow: promoted by the blind gate: promote:chaos-3-slow",
+      "4 bad_release_crash: promoted by the blind gate: promote:chaos-4-crash"
+    ]
+  },
+  "files": [
+    "injections.jsonl"
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "phase": "chaos",
+  "run": null,
+  "requests": {
+    "total": 0,
+    "accepted": 0,
+    "replayed": 0,
+    "shed": 0,
+    "client_errors": 0,
+    "server_errors": 0,
+    "generator_full": 0,
+    "http": 0,
+    "grpc": 0
+  },
+  "distinct_jobs": 0,
+  "tenants_submitting": 0,
+  "replay_mismatches": 0,
+  "submit_latency_successful": {
+    "count": 0,
+    "p50_ms": 0,
+    "p95_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "submit_latency_all_responses": {
+    "count": 0,
+    "p50_ms": 0,
+    "p95_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "controller_kills": 0,
+  "chaos": {
+    "injections": 48,
+    "recovered": 47,
+    "by_category": {
+      "dependency": {
+        "injections": 12,
+        "recovered": 12,
+        "recovery_p50_seconds": 58.3,
+        "recovery_max_seconds": 153.4
+      },
+      "node": {
+        "injections": 12,
+        "recovered": 12,
+        "recovery_p50_seconds": 66.8,
+        "recovery_max_seconds": 167
+      },
+      "pod": {
+        "injections": 12,
+        "recovered": 12,
+        "recovery_p50_seconds": 18.2,
+        "recovery_max_seconds": 66
+      },
+      "release": {
+        "injections": 12,
+        "recovered": 11,
+        "recovery_p50_seconds": 306.1,
+        "recovery_max_seconds": 322.7
+      }
+    },
+    "unrecovered": [
+      "18 bad_release_errors: Get \"https://34.132.223.215/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/atlas\": dial tcp 34.132.223.215:443: connect: operation timed out"
+    ]
+  },
+  "files": [
+    "injections.jsonl"
+  ]
+}

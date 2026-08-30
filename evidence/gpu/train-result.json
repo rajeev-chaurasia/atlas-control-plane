@@ -1,0 +1,1 @@
+{"atlas_result": "train", "job": "agrc53iknm63uoqcg5xtnconc4", "attempt": 2, "cuda_available": true, "device": "NVIDIA L4", "torch": "2.9.1+cu128", "steps": 400, "first_loss": 2.3014, "last_loss": 0.8327, "seconds": 3.105, "samples_per_second": 32983.8}

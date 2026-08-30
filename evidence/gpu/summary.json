@@ -1,0 +1,55 @@
+{
+  "phase": "gpu",
+  "run": null,
+  "requests": {
+    "total": 0,
+    "accepted": 0,
+    "replayed": 0,
+    "shed": 0,
+    "client_errors": 0,
+    "server_errors": 0,
+    "generator_full": 0,
+    "http": 0,
+    "grpc": 0
+  },
+  "distinct_jobs": 0,
+  "tenants_submitting": 0,
+  "replay_mismatches": 0,
+  "submit_latency_successful": {
+    "count": 0,
+    "p50_ms": 0,
+    "p95_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "submit_latency_all_responses": {
+    "count": 0,
+    "p50_ms": 0,
+    "p95_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "controller_kills": 0,
+  "gpu": {
+    "node_type": "nvidia-l4 g2-standard-8",
+    "train_state": "SUCCEEDED",
+    "train_device": "NVIDIA L4",
+    "train_cuda_available": true,
+    "steps": 400,
+    "first_loss": 2.3014,
+    "last_loss": 0.8327,
+    "serve_state": "RUNNING",
+    "serve_device": "NVIDIA L4",
+    "serve_cuda_available": true,
+    "predictions": 2
+  },
+  "files": [
+    "serve-job.json",
+    "serve-result.json",
+    "train-job.json",
+    "train-log.txt",
+    "train-node-type.txt",
+    "train-node.txt",
+    "train-result.json"
+  ]
+}
