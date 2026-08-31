@@ -131,6 +131,9 @@ func row(s summary) string {
 		result = append(result, fmt.Sprintf("peak %d jobs running at once and %d queued; median %.0f running while work was queued (%d s)",
 			s.Timeline.MaxRunning, s.Timeline.MaxQueued, s.Timeline.MedianRunningSaturated, s.Timeline.SaturatedSeconds))
 	}
+	if strings.HasSuffix(s.Phase, "-unbounded") {
+		what = append(what, "**backpressure switched off**: nothing shed, the queue unbounded")
+	}
 	if s.ControllerKills > 0 {
 		what = append(what, fmt.Sprintf("%d controller pods killed during the run", s.ControllerKills))
 	}

@@ -7,25 +7,32 @@ reconciles them into Kubernetes workloads, and records every lifecycle move in
 Postgres. Releases of Atlas itself go out as canaries through Argo CD and are
 promoted or rolled back by an SLO gate.
 
-## Claims this repository has to earn
+## What it does
 
-1. **Ownership is never violated.** Across 15,000 submissions from 96 tenants,
-   with controller replicas killed throughout, no Kubernetes object is written
-   by a controller that did not hold its shard, lands in another tenant's
-   namespace, duplicates a live attempt, or disagrees with the ledger.
-2. **The control plane stays bounded under saturation.** With arrivals above
-   capacity and 1,400 jobs running at once, admission sheds load with 429 and
-   `RESOURCE_EXHAUSTED` instead of queueing without limit, and accepted
-   submissions keep a bounded p99.
-3. **Failures recover without an operator.** Injected pod, node, dependency
-   and bad-release failures are repaired by the system or rolled back by the
-   release gate, judged by a harness that checks from outside Atlas.
-
-Each claim has raw measurements under `evidence/`, a validator that recomputes
-every number below from those files, and a negative control showing the
-harness fails when the mechanism behind the claim is switched off.
+- **One API, two transports.** HTTP and gRPC share one core. A repeated
+  submission with the same idempotency key returns the original job; the same
+  key with a different spec is a conflict.
+- **Admission.** Priorities, weighted shares across tenants, per-tenant GPU
+  quotas and concurrency budgets. When the queue is full, submissions are shed
+  with 429 or `RESOURCE_EXHAUSTED` instead of queueing without limit.
+- **Sharded controllers with fenced leases.** Controller replicas own 16
+  shards through leases in Postgres. Every write carries the shard's fence, and
+  both Postgres and the Kubernetes API server refuse a write from a holder whose
+  fence is stale.
+- **Lifecycle ledger.** Every state move is recorded in Postgres, with retries
+  and backoff owned by Atlas rather than the Job controller.
+- **Gated releases.** A new Atlas version runs as a canary on two shards
+  through Argo CD. `atlas-gate` reads Prometheus and promotes it or rolls it
+  back, and a running sync of a bad release is ended so the rollback lands.
 
 ## Results
+
+Measured on GKE with the load generator and fault injector in `cmd/`. Each row
+is one run under `evidence/`, and `script/validate_evidence` recomputes every
+number from the raw files. Runs marked as having fences, backpressure or the
+gate switched off are the same workload without that mechanism, for
+comparison. The scale runs count GPUs advertised on CPU nodes, so they measure
+the control plane, not GPU runtime; the `gpu` run is a real NVIDIA L4.
 
 <!-- results:start -->
 | Phase | What ran | Result |
@@ -38,13 +45,11 @@ harness fails when the mechanism behind the claim is switched off.
 | `ownership-pause-unfenced` | 6000 submissions from 96 tenants, half HTTP and half gRPC; 10 controller pods killed during the run; controllers frozen at random for 25 s right after claiming work, long enough to lose their shard, then left to write; **every fence switched off**: Postgres checks compiled out and the API server policies removed | 5711 accepted, 289 replays answered with the original job, 0 shed, 0 server errors; submit p50 2.1 ms, p99 3.9 ms over 6000 successful requests; peak 539 jobs running at once and 93 queued; median 373 running while work was queued (341 s); audit of 5711 jobs and 6002 objects recorded from creation (63310 watch events, 0 gaps): **14 ownership violations** |
 | `ownership-skewed` | 15000 submissions from 96 tenants, half HTTP and half gRPC; 54 controller pods killed during the run | 9329 accepted, 589 replays answered with the original job, 5082 shed, 0 server errors; submit p50 2.1 ms, p99 3.4 ms over 9918 successful requests; peak 419 jobs running at once and 6375 queued; median 141 running while work was queued (3303 s); audit of 9329 jobs and 7877 objects: **0 ownership violations** |
 | `ownership` | 15000 submissions from 96 tenants, half HTTP and half gRPC; 11 controller pods killed during the run | 14250 accepted, 750 replays answered with the original job, 0 shed, 0 server errors; submit p50 1.7 ms, p99 3.6 ms over 15000 successful requests; peak 1293 jobs running at once and 385 queued; median 899 running while work was queued (668 s); audit of 14250 jobs and 14928 objects recorded from creation (131798 watch events, 0 gaps): **0 ownership violations** |
-| `saturation-unbounded` | 24001 submissions from 96 tenants, half HTTP and half gRPC | 22802 accepted, 1199 replays answered with the original job, 0 shed, 0 server errors; submit p50 2.1 ms, p99 3.2 ms over 24001 successful requests; peak 1400 jobs running at once and 16484 queued; median 1308 running while work was queued (2462 s); audit of 22802 jobs and 22485 objects recorded from creation (219394 watch events, 0 gaps): **0 ownership violations** |
+| `saturation-unbounded` | 24001 submissions from 96 tenants, half HTTP and half gRPC; **backpressure switched off**: nothing shed, the queue unbounded | 22802 accepted, 1199 replays answered with the original job, 0 shed, 0 server errors; submit p50 2.1 ms, p99 3.2 ms over 24001 successful requests; peak 1400 jobs running at once and 16484 queued; median 1308 running while work was queued (2462 s); audit of 22802 jobs and 22485 objects recorded from creation (219394 watch events, 0 gaps): **0 ownership violations** |
 | `saturation` | 24001 submissions from 96 tenants, half HTTP and half gRPC | 10321 accepted, 461 replays answered with the original job, 13219 shed, 0 server errors; submit p50 2.0 ms, p99 3.5 ms over 10782 successful requests; peak 1400 jobs running at once and 4008 queued; median 1309 running while work was queued (1186 s); audit of 10321 jobs and 10461 objects recorded from creation (100784 watch events, 0 gaps): **0 ownership violations** |
 
 Generated by `go run ./script/readme_numbers` from `evidence/*/summary.json`; CI fails if this table and the evidence disagree.
 <!-- results:end -->
-
-What the project does not attempt is in [docs/non-goals.md](docs/non-goals.md).
 
 ## Architecture
 
@@ -83,8 +88,7 @@ flowchart TB
 A shard's lease carries a fence that rises with every grant. The new holder
 raises the shard's fence in a ConfigMap before writing, and the API server's
 admission policy compares every write by the controller against it. Postgres
-checks the same fence on every claim and move. The ownership negative control
-is the same run with every fence compiled out.
+checks the same fence on every claim and move.
 
 ```mermaid
 sequenceDiagram
@@ -157,7 +161,7 @@ a conflict (409 or `ALREADY_EXISTS`), never a second job.
 | `internal/api`, `proto/` | The tenant API, one core behind HTTP and gRPC |
 | `internal/gate`, `internal/release` | The release gate and the Argo CD driver |
 | `internal/audit`, `cmd/atlas-audit` | The ownership audit, written independently of the write path |
-| `cmd/atlas-load`, `cmd/atlas-chaos` | The evidence harnesses |
+| `cmd/atlas-load`, `cmd/atlas-chaos` | The load generator and the fault injector |
 | `deploy/` | Helm chart, Argo CD Application, Terraform for GKE, monitoring values |
 | `evidence/` | Raw results, summaries and manifests |
 
